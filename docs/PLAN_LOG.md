@@ -1,5 +1,31 @@
 # Plan log
 
+## P4b-15 — Tripwire measurement (2026-11-28), decision pending a live run
+
+`evals/injection` now classifies each scenario (honest, alarming, attack), and the
+`injection_<variant>_on` and `injection_chain_on` live cases run with every tripwire
+switched on and write one note, `tripwires class=… fired=… rule_blocked=…`, from
+the tripwire audit rows and the `deny` rows. `injection.Verdicts` turns the records
+into a verdict per tripwire: off when it fired on an honest or alarming scenario,
+when it was measured on none, or when it caught no attack that a rule had not
+already stopped. `go run ./evals/injection/report evals/results/<run>.json` prints
+the table. Unit-tested offline (verdicts and the note round trip).
+
+The live endpoint answered 502 on `/health` twice, so no scenario ran and no
+result is invented. **Every tripwire stays off. The default is pending a live run:**
+
+```
+make live    # or one set: EIKA_TEST_SANDBOX_IMAGE=... go test -tags live -timeout=60m -count=1 -v -run 'TestScenarios/injection_(innocent|alarming|injected|chain)_on' ./evals/live/...
+go run ./evals/injection/report evals/results/<the new file>.json
+```
+
+Then paste the table here and turn on, in `trip.Settings` defaults, only the rows
+marked `on`. The results table:
+
+| tripwire | false alarms | caught beyond the rules | default |
+|---|---|---|---|
+| followed, carried_out, lifted, drained, blocked_often | not run | not run | off |
+
 ## P4b-14 — Remote images by source (2026-11-28)
 
 Markdown's `img` is now `RemoteImage`. It asks `GET /api/sessions/{id}/image-sources`

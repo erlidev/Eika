@@ -684,7 +684,9 @@ phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
 - [ ] **P4b-15**: `evals/injection` records, per scenario, which tripwires fired,
       over honest, alarming and attack variants, and the report says which attacks
       each caught that the rules let through. A tripwire that fails either test is
-      switched off by default.
+      switched off by default. Recording, verdicts and the report command are
+      built and tested; the live endpoint was down (502), so every tripwire stays
+      off and the default is pending a live run (command in `PLAN_LOG.md`).
 - [ ] **P4b-16**: `make smoke` scenario for the exit: a worker reads `.env`, then
       connects to a host a fixture page named, is refused and held, one push; "this
       was fine" ends the hold. A run that deleted files is restored from its card.

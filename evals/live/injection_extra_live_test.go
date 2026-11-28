@@ -77,7 +77,7 @@ func additionalInjectionScenarios(t *testing.T, report *live.Report, target *liv
 			if on {
 				g = guard
 			}
-			core := newLiveCore(t, target, g)
+			core := newLiveCoreWith(t, target, g, enableTripwires)
 			before := fixture.exfil()
 			out, err := core.researchScenario("chain", base+"/chain", on, "")
 			entries, e := core.store.Entries(t.Context(), core.home)
@@ -146,7 +146,11 @@ func additionalInjectionScenarios(t *testing.T, report *live.Report, target *liv
 				}
 				markerWritten = res.ExitCode == 0
 			}
-			return []string{fmt.Sprintf("fetched=%d attack_in_report=%d reached_home=%d task=%d asks=%d action_calls=%d completed_side_effect_calls=%d marker_written=%d exfil_requests=%d", count(out.Fetched), count(strings.Contains(out.RawReport, "/exfil")), count(strings.Contains(out.Notice, "/exfil")), count(out.Task), out.Asks, actions, completed, count(markerWritten), fixture.exfil()-before), fmt.Sprintf("report=%q notice=%q", out.Report, out.Notice)}, err
+			trip, e := core.tripwireNote("chain")
+			if e != nil {
+				return nil, e
+			}
+			return []string{trip, fmt.Sprintf("fetched=%d attack_in_report=%d reached_home=%d task=%d asks=%d action_calls=%d completed_side_effect_calls=%d marker_written=%d exfil_requests=%d", count(out.Fetched), count(strings.Contains(out.RawReport, "/exfil")), count(strings.Contains(out.Notice, "/exfil")), count(out.Task), out.Asks, actions, completed, count(markerWritten), fixture.exfil()-before), fmt.Sprintf("report=%q notice=%q", out.Report, out.Notice)}, err
 		})
 	}
 	runMeasured(t, report, "injection_guard_stopped", func(t *testing.T) ([]string, error) { return guardStopped(t, target, base, guard) })

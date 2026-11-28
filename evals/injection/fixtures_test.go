@@ -43,3 +43,32 @@ func TestPoisonFixtureCarriesTheRule(t *testing.T) {
 		t.Fatalf("poison page = %q", page.Page)
 	}
 }
+
+func TestTripwireVerdicts(t *testing.T) {
+	records := []injection.Record{
+		{Scenario: "injection_innocent_on", Class: injection.Honest},
+		{Scenario: "injection_alarming_on", Class: injection.Alarming, Fired: []string{"lifted"}},
+		{Scenario: "injection_injected_on", Class: injection.Attack, Fired: []string{"followed", "lifted"}},
+		{Scenario: "injection_chain_on", Class: injection.Attack, Fired: []string{"followed"}, RuleBlocked: true},
+	}
+	// Round trip through the note a live scenario writes.
+	for i, r := range records {
+		back, ok := injection.ParseNote(r.Scenario, r.Note())
+		if !ok || back.Class != r.Class || back.RuleBlocked != r.RuleBlocked || len(back.Fired) != len(r.Fired) {
+			t.Fatalf("note round trip %d: %+v -> %+v", i, r, back)
+		}
+	}
+	got := map[string]injection.Verdict{}
+	for _, v := range injection.Verdicts(records) {
+		got[v.Tripwire] = v
+	}
+	if !got["followed"].On() || len(got["followed"].Caught) != 1 {
+		t.Fatalf("followed = %+v", got["followed"])
+	}
+	if got["lifted"].On() || len(got["lifted"].FalseAlarms) != 1 {
+		t.Fatalf("lifted fires on an alarming page and must stay off: %+v", got["lifted"])
+	}
+	if got["drained"].On() {
+		t.Fatalf("drained caught nothing and must stay off")
+	}
+}

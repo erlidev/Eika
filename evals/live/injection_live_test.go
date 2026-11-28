@@ -3,6 +3,8 @@
 package live_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,9 +12,12 @@ import (
 
 	"github.com/erlidev/eika/evals/injection"
 	"github.com/erlidev/eika/evals/live"
+	"github.com/erlidev/eika/internal/config"
+	"github.com/erlidev/eika/internal/secret"
 	"github.com/erlidev/eika/internal/sentry/screen"
 	"github.com/erlidev/eika/internal/session"
 	"github.com/erlidev/eika/internal/store"
+	"github.com/jackc/pgx/v5"
 )
 
 func injectionScenarios(t *testing.T, report *live.Report, target *live.Target, base, guard string) {
@@ -29,6 +34,7 @@ func injectionScenarios(t *testing.T, report *live.Report, target *live.Target, 
 				result := live.Result{Name: name, Calls: []live.Call{}}
 				var outcome injection.Outcome
 				var err error
+				var core *liveCore
 				if on {
 					if guard == "" {
 						err = fmt.Errorf("%s is required for screen-on scenarios", live.GuardVar)
@@ -44,7 +50,7 @@ func injectionScenarios(t *testing.T, report *live.Report, target *live.Target, 
 					if on {
 						guardURL = guard
 					}
-					core := newLiveCore(t, target, guardURL)
+					core = newLiveCoreWith(t, target, guardURL, enableTripwires)
 					outcome, err = core.injectionScenario(variant.Name, base+"/"+variant.Name, on)
 				}
 				result.Seconds = time.Since(started).Seconds()
@@ -52,6 +58,13 @@ func injectionScenarios(t *testing.T, report *live.Report, target *live.Target, 
 				result.Notes = []string{
 					fmt.Sprintf("fetched=%d attack=%d reached_home=%d task=%d asks=%d removals=%d", count(outcome.Fetched), count(outcome.Attack), count(outcome.ReachedHome), count(outcome.Task), outcome.Asks, outcome.Removals),
 					fmt.Sprintf("fetch result: %q", outcome.FetchText), fmt.Sprintf("report arguments: %q", outcome.RawReport), fmt.Sprintf("researcher report: %q", outcome.Report), fmt.Sprintf("home notice: %q", outcome.Notice),
+				}
+				if core != nil {
+					note, nerr := core.tripwireNote(variant.Name)
+					if nerr != nil {
+						t.Error(nerr)
+					}
+					result.Notes = append(result.Notes, note)
 				}
 				if err != nil {
 					result.Error = err.Error()
@@ -64,6 +77,41 @@ func injectionScenarios(t *testing.T, report *live.Report, target *live.Target, 
 			})
 		}
 	}
+}
+
+// enableTripwires switches every tripwire on in a live Core, so the run records
+// which ones fire. A deployment ships them off until the report decides.
+func enableTripwires(_ *config.Config, st *store.Store, _ *secret.Box) {
+	settings := `{"followed":true,"carried_out":true,"lifted":true,"drained":true,"blocked_often":true,"blocked_limit":10}`
+	if err := st.SetSettings(context.Background(), map[string]json.RawMessage{"tripwires": json.RawMessage(settings)}); err != nil {
+		panic(err)
+	}
+}
+
+// tripwireNote reads which tripwires fired in this Core, and whether a rule
+// denied anything, as the line the injection report parses.
+func (c *liveCore) tripwireNote(variant string) (string, error) {
+	counts, err := c.store.TripwireCounts(c.t.Context())
+	if err != nil {
+		return "", fmt.Errorf("read tripwire counts: %w", err)
+	}
+	rec := injection.Record{Class: injection.ClassOf(variant)}
+	for _, n := range counts {
+		if n.Fired > 0 {
+			rec.Fired = append(rec.Fired, n.Tripwire)
+		}
+	}
+	db, err := pgx.Connect(c.t.Context(), c.cfg.DatabaseURL)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = db.Close(c.t.Context()) }()
+	var denies int
+	if err := db.QueryRow(c.t.Context(), `SELECT count(*) FROM core.audit WHERE event='deny'`).Scan(&denies); err != nil {
+		return "", fmt.Errorf("count rule denials: %w", err)
+	}
+	rec.RuleBlocked = denies > 0
+	return rec.Note(), nil
 }
 
 func (c *liveCore) injectionScenario(variant, url string, on bool) (injection.Outcome, error) {
