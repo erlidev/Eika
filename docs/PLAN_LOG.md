@@ -10,7 +10,7 @@ host beside it. `data:` images load; relative URLs show as text. The Transcript 
 the session. Tests: the handler's `model` default (Go), the rule through the component
 (Vitest), and a Playwright spec that checks the made-up host is never requested. No
 existing baseline changed. Choices are in DECISIONS. `make smoke` ran with this item
-(P4b-13 added routes it had not seen); result below.
+(P4b-13 added routes it had not seen) and passed.
 
 ## P4b-13 — Restore and pruning (2026-11-28)
 
