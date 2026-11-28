@@ -1908,7 +1908,8 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
 
 - The shell uses a page list and routes, with Chat bound to home. Unknown
   tools render as JSON.
-- **The transcript is a pure reducer** (`transcript.ts`) keyed by `run_id`
+- **The transcript is a pure reducer** (`liveEvents.ts` and `entries.ts`, over
+  the state in `transcript.ts`) keyed by `run_id`
   for live turns and `entry_id` for stored entries, so content arriving twice
   draws once and a scripted event list is the whole test.
 - **No polling**: TanStack Query invalidated by events;

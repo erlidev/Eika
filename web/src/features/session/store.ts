@@ -1,6 +1,6 @@
 /**
  * The streaming state of the session that is open. It is a thin Zustand shell
- * around the pure reducer in `transcript.ts`: the store owns which session is
+ * around the pure reducers in `liveEvents.ts` and `entries.ts`: the store owns which session is
  * open and nothing else, so the folding rules stay testable on their own.
  */
 
@@ -9,12 +9,9 @@ import { create } from "zustand";
 import type { EikaEvent } from "@/api/events";
 import type { Entry, SessionOutline } from "@/api/types";
 import type { DraftImage } from "@/features/session/attachments";
-import {
-  applyEntries,
-  applyEvent,
-  applyOutline,
-  newTranscript,
-} from "@/features/session/transcript";
+import { applyEntries, applyOutline } from "@/features/session/entries";
+import { applyEvent } from "@/features/session/liveEvents";
+import { newTranscript } from "@/features/session/transcript";
 import type { TranscriptState } from "@/features/session/transcript";
 
 /** Composing is what a session's composer holds: its model choice, its draft and the draft's images. */

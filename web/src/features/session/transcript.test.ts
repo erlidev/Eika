@@ -2,14 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { EikaEvent, EventType } from "@/api/events";
 import type { Entry } from "@/api/types";
-import {
-  applyEntries,
-  applyEvent,
-  applyOutline,
-  cutOffText,
-  items,
-  newTranscript,
-} from "@/features/session/transcript";
+import { applyEntries, applyOutline } from "@/features/session/entries";
+import { applyEvent } from "@/features/session/liveEvents";
+import { cutOffText, items, newTranscript } from "@/features/session/transcript";
 import type { TranscriptState } from "@/features/session/transcript";
 
 const sessionID = "s1";

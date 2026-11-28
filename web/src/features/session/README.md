@@ -21,7 +21,8 @@ one that holds client state of its own.
 - `useSessionStream.ts` opens the session topic before it reads the newest
   50 entries. It reads older pages on request. After a turn, a dropped event,
   or a reconnect, it reads back to a known entry and merges by entry ID.
-- `transcript.ts` folds live events and stored entries into renderable rows.
+- `transcript.ts` is the transcript's state and its shapes. `liveEvents.ts` folds
+  run events into it and `entries.ts` folds stored entries into it, as rows.
   A result without its call stays hidden until the call's page is loaded.
   Live rows stay visible until catch-up replaces the completed turn.
 - `cutOffText` in `transcript.ts` turns a `length` or `content_filter` stop

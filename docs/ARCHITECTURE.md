@@ -1026,8 +1026,8 @@ web/src/
 - **Server state** is TanStack Query over `api/routes.ts`, invalidated by
   events (`useSessionStream`, `useMCPEvents`,
   `useSessionUpdates`).
-- **Stream state**: `features/session/store.ts` wraps the pure reducer
-  `transcript.ts`, fed by run events (`run_id`) and pages of stored entries
+- **Stream state**: `features/session/store.ts` wraps the pure reducers
+  `liveEvents.ts` and `entries.ts` (state in `transcript.ts`), fed by run events (`run_id`) and pages of stored entries
   (`entry_id`). The newest page loads after the stream opens; catch-up reads
   back to a known entry after turns and reconnects. The session outline selects
   the current branch from those pages. Older pages load on demand, and the
