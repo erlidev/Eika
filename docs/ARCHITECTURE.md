@@ -345,9 +345,11 @@ the session's next run.
 Retryable failures (408, 409, 429, 5xx, transport) back off exponentially up
 to `MaxRetries`, honouring `Retry-After`, and emit `message.reset`. Others end
 with `run.error`. Before every call the request is sized by the session's
-token counter (`agent/counting.go`): `Predict`, bounded by `Options.CountTimeout`
-(ten seconds), falls back to the counter's estimate when it cannot answer, and
-never fails the call. A request of the whole window or more fails before the
+token counter (`agent/counting.go`): the counter's estimate, which asks the
+endpoint nothing, when the request grown by a margin is still below the point
+where compaction starts and the window; otherwise `Predict`, bounded by
+`Options.CountTimeout` (ten seconds), which falls back to the estimate when it
+cannot answer. Counting never fails the call. A request of the whole window or more fails before the
 call; one that fits with less room than its max output gets max output lowered
 to the room left. After the call `Observe` takes the endpoint's own prompt count
 back, the `ModelCall` handed to the `Recorder` carries the prediction, its

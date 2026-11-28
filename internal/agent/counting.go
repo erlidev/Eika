@@ -44,6 +44,50 @@ func (a *Agent) predict(ctx context.Context, c Context) provider.Prediction {
 	return a.counter.Estimate(req)
 }
 
+// minEstimateMargin is the least share of itself an estimate is assumed to be
+// short by when it stands in for an exact count. The estimate extends the last
+// measured request by the bytes added at the bytes per token learned so far, so
+// it is close once a call has been measured; one made before any call was, from
+// bytes alone, can be a third short on JSON or code.
+const minEstimateMargin = 0.4
+
+// estimateErrorWeight is how many times the running relative error of
+// estimates widens the margin when the error shown is larger than the floor.
+const estimateErrorWeight = 3
+
+// predictCall sizes the request of a model call. The estimate costs no round
+// trip to the endpoint, which the exact count takes several of before every
+// call because the conversation has grown since the last. It stands in for the
+// count while the request, grown by the margin, is still below everything the
+// size is judged by: the point where compaction starts, and the window with the
+// output the request asks for. Near either the exact count is taken, so that
+// compaction triggers where it would have and no request is sent that the
+// endpoint will refuse.
+func (a *Agent) predictCall(ctx context.Context, c Context) provider.Prediction {
+	est := a.counter.Estimate(c.Request())
+	if a.comfortablyBelowLimit(est.Tokens, c.Parameters.Sampling.MaxOutput) {
+		return est
+	}
+	return a.predict(ctx, c)
+}
+
+// comfortablyBelowLimit reports whether a prompt of about tokens tokens is
+// below the compaction point and the window even when it is larger than the
+// estimate by the margin. A run with no window has no limit.
+func (a *Agent) comfortablyBelowLimit(tokens int, maxOutput *int) bool {
+	window := a.opts.ContextWindow
+	if window <= 0 {
+		return true
+	}
+	margin := max(minEstimateMargin, estimateErrorWeight*a.counter.EstimateError())
+	worst := int(math.Ceil(float64(tokens) * (1 + margin)))
+	limit := window
+	if a.opts.Compaction.Auto {
+		limit -= a.opts.Compaction.reserveTokens(window)
+	}
+	return worst <= limit && (maxOutput == nil || worst+*maxOutput <= window)
+}
+
 // measure tells the counter what the endpoint measured for the request it
 // predicted, so that it learns, and returns the drift. An exact prediction
 // that drifted is a bug in the counting or in the request that was counted, so

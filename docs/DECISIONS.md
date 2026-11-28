@@ -1455,6 +1455,36 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
 - **A summary of drift is the sum of absolute drift.** Errors in opposite
   directions must not cancel to a clean report. A scenario fails on drift in any
   prediction called exact.
+- **The loop takes the estimate until a request nears a limit.** Before every
+  model call `Predict` could cost an `/apply-template`, boundary checks and
+  `/tokenize` round trips, since the conversation has grown since the last
+  exact count. `agent.predictCall` now asks `Estimate` first, which extends the
+  last measured request by the bytes added at the bytes per token learned, and
+  keeps it while the estimate grown by a margin stays under both the point where
+  compaction starts (the window less the reserve; the window when compaction is
+  off) and the window with the request's max output. The margin is 40% of the
+  estimate, or three times the running error of estimates when that is larger:
+  before the first measurement the estimate is bytes over four, which is a third
+  short on JSON or code. Above it the exact count is taken as before, so
+  compaction triggers where the exact count puts it and `fit` lowers max output
+  from the exact size. A call with no window has no limit and is always
+  estimated. The second prediction, made when the final delivery check refreshes
+  a message while the call holds its lease, is the estimate alone: the call was
+  sized before, and the prediction only feeds the measurement. Compaction's own
+  before and after counts stay exact. An endpoint that counts text only learns
+  its template weights from the text it tokenises when it observes a call, which
+  moves that work after the call but does not remove it. Rejected: a fixed
+  fraction of the window (a window of a million tokens would never be counted
+  exactly before the point that matters); trusting the estimate always (a late
+  compaction costs an overflow error and a retry); counting off the critical path
+  (the next call needs the anchor the measurement sets).
+- **`Estimate` does not wait for the network.** `Counter` serialises the calls
+  that talk to the endpoint (`Predict`, `Peek`, `Observe`, `Seed`, `CountText`)
+  on a channel of one, which a caller leaves when its context ends, and releases
+  its state lock while a request is in flight. `Estimate` and `EstimateError`
+  take the state lock alone, so a context preview or a memory count that holds
+  the endpoint's turn no longer holds back the run's estimate. The counter is
+  per session, so runs of other sessions never waited.
 - **Cost, measured on the bench at about 20k tokens (a prompt of 20,389
   tokens).** `/apply-template` takes 8 ms and `/tokenize` of the whole prompt 23 ms
   over the SSH forward, so a count with no cache is about 31 ms. With the cache a

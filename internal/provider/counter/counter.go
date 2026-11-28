@@ -25,11 +25,20 @@ type Outcome struct {
 }
 
 // Counter predicts the prompt size of the requests of one session and learns
-// from their measurements. It is safe for concurrent use; calls are
-// serialised, which one session's loop never notices.
+// from their measurements. It is safe for concurrent use. The calls that talk
+// to the endpoint (Predict, Peek, Observe, Seed and CountText) take turns, which
+// one session's loop never notices; Estimate and EstimateError answer from
+// memory at once, even while one of them waits on the endpoint.
 type Counter struct {
 	src Source
+	// slow is held for the whole of a call that talks to the endpoint, so that
+	// they take turns. It is a channel, to be left when the caller's context
+	// ends.
+	slow chan struct{}
 
+	// mu guards everything below it. It is released while a request is in
+	// flight to the endpoint (see remote), when only Estimate and
+	// EstimateError can run.
 	mu sync.Mutex
 	// texts remembers the token count of each text counted, by hash, so a
 	// prefix is never tokenised twice.
@@ -59,7 +68,7 @@ type Counter struct {
 // New returns a Counter for one session on an endpoint's tokenizer routes.
 func New(src Source) *Counter {
 	return &Counter{
-		src: src, texts: newMemo(), chain: newMemo(), exacts: newMemo(),
+		src: src, slow: make(chan struct{}, 1), texts: newMemo(), chain: newMemo(), exacts: newMemo(),
 		pending: map[[32]byte]*pending{}, images: map[[2]int]int{},
 	}
 }
@@ -104,8 +113,10 @@ const maxPending = 8
 // endpoint offers (docs/design/runtime.md 2). It fails only if ctx ends: a
 // route that does not answer lowers the method instead.
 func (c *Counter) Predict(ctx context.Context, req provider.Request) (provider.Prediction, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if err := c.acquire(ctx); err != nil {
+		return provider.Prediction{}, err
+	}
+	defer c.release()
 
 	p, err := c.predict(ctx, req)
 	if err != nil {
@@ -122,8 +133,10 @@ func (c *Counter) Predict(ctx context.Context, req provider.Request) (provider.P
 // run sends, and it never fails: when ctx ends first the answer is the
 // estimate.
 func (c *Counter) Peek(ctx context.Context, req provider.Request) provider.Prediction {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if err := c.acquire(ctx); err != nil {
+		return c.peekEstimate(req)
+	}
+	defer c.release()
 
 	p, err := c.predict(ctx, req)
 	if err != nil {
@@ -131,6 +144,41 @@ func (c *Counter) Peek(ctx context.Context, req provider.Request) provider.Predi
 	}
 	c.finish(p)
 	return p.pred
+}
+
+// peekEstimate is the estimate of req, remembered by nothing.
+func (c *Counter) peekEstimate(req provider.Request) provider.Prediction {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	p := c.estimate(req)
+	c.finish(p)
+	return p.pred
+}
+
+// acquire waits for its turn to talk to the endpoint and takes mu, and gives up
+// when ctx ends. release undoes it.
+func (c *Counter) acquire(ctx context.Context) error {
+	select {
+	case c.slow <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	c.mu.Lock()
+	return nil
+}
+
+func (c *Counter) release() {
+	c.mu.Unlock()
+	<-c.slow
+}
+
+// remote runs a request to the endpoint with mu released, so that Estimate is
+// not kept waiting for the network. The caller holds slow, so no other caller
+// that changes what the request depends on runs meanwhile.
+func remote[T any](c *Counter, call func() (T, error)) (T, error) {
+	c.mu.Unlock()
+	defer c.mu.Lock()
+	return call()
 }
 
 // predict sizes req, stripped of its pictures, by the best method available.
@@ -233,8 +281,10 @@ func (c *Counter) remember(key [32]byte, p *pending) {
 // about, and learns from it. It returns the prediction's outcome; ok is false
 // when the usage states no prompt count or Predict never saw the request.
 func (c *Counter) Observe(ctx context.Context, req provider.Request, usage provider.Usage) (Outcome, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if c.acquire(ctx) != nil {
+		return Outcome{}, false
+	}
+	defer c.release()
 
 	measured, stated := usage.InputTokens.Value()
 	key := requestKey(req)
@@ -261,8 +311,10 @@ func (c *Counter) Observe(ctx context.Context, req provider.Request, usage provi
 // already, and it leaves the running error of estimates alone, since nothing
 // was predicted. It reports whether it learned.
 func (c *Counter) Seed(ctx context.Context, req provider.Request, usage provider.Usage) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if c.acquire(ctx) != nil {
+		return false
+	}
+	defer c.release()
 
 	measured, stated := usage.InputTokens.Value()
 	if !stated || c.anchor != nil || c.model.n > 0 {
@@ -281,8 +333,10 @@ func (c *Counter) Seed(ctx context.Context, req provider.Request, usage provider
 // when the endpoint has no route that tokenises text or the route fails: the
 // caller then has no count, and nothing here estimates one.
 func (c *Counter) CountText(ctx context.Context, text string) (int, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	if c.acquire(ctx) != nil {
+		return 0, false
+	}
+	defer c.release()
 
 	if c.src.Level() < LevelText {
 		return 0, false
@@ -338,12 +392,12 @@ func (c *Counter) exact(ctx context.Context, req provider.Request) (int, error) 
 		return n, nil
 	}
 	var n int
-	prompt, err := c.src.Prompt(ctx, req)
+	prompt, err := remote(c, func() (string, error) { return c.src.Prompt(ctx, req) })
 	switch {
 	case err == nil:
 		n, err = c.prompt(ctx, prompt)
 	case errors.Is(err, ErrUnsupported):
-		n, err = c.src.Request(ctx, req)
+		n, err = remote(c, func() (int, error) { return c.src.Request(ctx, req) })
 	}
 	if err != nil {
 		return 0, err
@@ -356,7 +410,7 @@ func (c *Counter) exact(ctx context.Context, req provider.Request) (int, error) 
 // boundaries and looks for the longest prefix counted before, so a prompt that
 // extends the last one tokenises only what was added since.
 func (c *Counter) prompt(ctx context.Context, prompt string) (int, error) {
-	bounds, err := c.src.Boundaries(ctx, prompt)
+	bounds, err := remote(c, func() ([]int, error) { return c.src.Boundaries(ctx, prompt) })
 	if err != nil {
 		return 0, err
 	}
@@ -421,7 +475,7 @@ func (c *Counter) text(ctx context.Context, text string) (int, error) {
 	if n, ok := c.texts.get(key); ok {
 		return n, nil
 	}
-	n, err := c.src.Text(ctx, text)
+	n, err := remote(c, func() (int, error) { return c.src.Text(ctx, text) })
 	if err != nil {
 		return 0, err
 	}
