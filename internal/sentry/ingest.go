@@ -94,13 +94,9 @@ func (g *gate) Ingest(ctx context.Context, segs []Segment) ([]Ingested, error) {
 		segs[i].Source = cleanSource(segs[i].Source)
 		ids[i] = newContentID()
 	}
-	threshold, required := g.Threshold, false
-	if g.ScreenSettings != nil {
-		var err error
-		threshold, required, err = g.ScreenSettings(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("sentry: read screen settings: %w", err)
-		}
+	threshold, required, err := g.screenSettings(ctx)
+	if err != nil {
+		return nil, err
 	}
 	windows, unscanned := g.score(ctx, segs, texts)
 	if err := ctx.Err(); err != nil {
@@ -181,29 +177,37 @@ func (g *gate) markSources(ctx context.Context, segs []Segment, original, texts 
 	return nil
 }
 
-// score sends the non-empty texts to the guard in one call. It returns each
-// text's windows, nil for a text that was empty or that the guard did not score.
+// score returns each text's windows, nil for a text that was empty or that the
+// guard did not score. A text the gate has scored before comes from its cache;
+// the rest go to the guard in one call, and only an answer that covers every
+// text is remembered. The second result is true when a text was not scored.
+// Screen bounds each request it makes, so score sets no deadline of its own.
 func (g *gate) score(ctx context.Context, segs []Segment, texts []string) ([][]screen.Window, bool) {
 	windows := make([][]screen.Window, len(texts))
-
-	var at []int
-	var send []string
-	for i, t := range texts {
-		if t != "" {
-			at = append(at, i)
-			send = append(send, t)
-		}
-	}
-	if len(send) == 0 {
+	if !slices.ContainsFunc(texts, func(t string) bool { return t != "" }) {
 		return windows, false
 	}
-	screenCtx, cancel := context.WithTimeout(ctx, screen.Timeout)
-	defer cancel()
 	if g.Screen == nil {
 		g.guardResult(false)
 		return windows, true
 	}
-	got, err := g.Screen.Screen(screenCtx, send)
+	identity := g.guardIdentity()
+	var missed []int // the texts the cache did not hold
+	var send []string
+	for i, t := range texts {
+		if t == "" {
+			continue
+		}
+		if w, ok := g.scores.get(scoreKey(identity, t)); ok {
+			windows[i] = w
+			continue
+		}
+		missed, send = append(missed, i), append(send, t)
+	}
+	if len(send) == 0 {
+		return windows, false
+	}
+	got, err := g.Screen.Screen(ctx, send)
 	if err != nil || !covered(send, got) {
 		if ctx.Err() == nil {
 			g.guardResult(false)
@@ -214,10 +218,24 @@ func (g *gate) score(ctx context.Context, segs []Segment, texts []string) ([][]s
 	if ctx.Err() == nil {
 		g.guardResult(true)
 	}
-	for j, i := range at {
+	// The call may have taught the client the model's name, so the scores are
+	// kept under the name it has now.
+	identity = g.guardIdentity()
+	for j, i := range missed {
 		windows[i] = got[j]
+		g.scores.put(scoreKey(identity, send[j]), got[j])
 	}
 	return windows, false
+}
+
+// guardIdentity names the guard whose scores are cached: its model and
+// revision when the screener knows them, else nothing, which a screener that
+// is not the guard client has no use for.
+func (g *gate) guardIdentity() string {
+	if id, ok := g.Screen.(interface{ Identity() string }); ok {
+		return id.Identity()
+	}
+	return ""
 }
 
 // covered checks that valid scored windows cover every byte sent to the guard.
@@ -253,28 +271,16 @@ type span struct {
 // may overlap: they are sorted, clamped to the text, and merged, and a run that
 // is empty after moving to character boundaries is skipped.
 func (g *gate) cut(ctx context.Context, src Source, id, text string, windows []screen.Window, threshold float64, trusted bool) (string, int, error) {
-	var hits []screen.Window
-	for _, w := range windows {
-		if w.Score < threshold {
-			continue
-		}
-		w.Start, w.End = max(w.Start, 0), min(w.End, len(text))
-		if w.Start < w.End {
-			hits = append(hits, w)
-		}
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Start < hits[j].Start })
+	found := hits([]string{text}, [][]screen.Window{windows}, threshold)
+	sort.SliceStable(found, func(i, j int) bool { return found[i].Start < found[j].Start })
 	var spans []span
-	for _, w := range hits {
-		start, end := runeStart(text, w.Start), runeStart(text, w.End)
-		if n := len(spans); n > 0 && start <= spans[n-1].end {
-			spans[n-1].end = max(spans[n-1].end, end)
-			spans[n-1].score = max(spans[n-1].score, w.Score)
+	for _, h := range found {
+		if n := len(spans); n > 0 && h.Start <= spans[n-1].end {
+			spans[n-1].end = max(spans[n-1].end, h.End)
+			spans[n-1].score = max(spans[n-1].score, h.Score)
 			continue
 		}
-		if start < end {
-			spans = append(spans, span{start, end, w.Score})
-		}
+		spans = append(spans, span{h.Start, h.End, h.Score})
 	}
 	if len(spans) == 0 {
 		return text, 0, nil

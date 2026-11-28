@@ -233,6 +233,7 @@ func New(o Options) Gate {
 	}
 	g := &gate{Options: o}
 	g.private.seed = maphash.MakeSeed()
+	g.scores = newScoreCache(scoreCacheEntries)
 	g.load()
 	return g
 }
@@ -247,6 +248,8 @@ type gate struct {
 	sensitive sensitiveMatcher
 	// private holds fingerprints of private text (carried.go).
 	private privateStore
+	// scores remembers the guard's windows for texts already scored.
+	scores *scoreCache
 
 	// egress counts each running run's connections (egress_counts.go).
 	egressMu sync.Mutex

@@ -76,18 +76,9 @@ func (g *gate) CheckSkill(ctx context.Context, c SkillCandidate) (SkillVerdict, 
 			return v, g.auditSkill(ctx, c, EventDeny, v)
 		}
 	}
-	threshold := g.Threshold
-	if g.ScreenSettings != nil {
-		var err error
-		if threshold, _, err = g.ScreenSettings(ctx); err != nil {
-			return SkillVerdict{}, fmt.Errorf("sentry: read screen settings: %w", err)
-		}
-	}
-	if g.MemoryThreshold != nil {
-		var err error
-		if threshold, err = g.MemoryThreshold(ctx); err != nil {
-			return SkillVerdict{}, fmt.Errorf("sentry: read memory threshold: %w", err)
-		}
+	threshold, _, err := g.storedTextSettings(ctx) // a skill never blocks, so screen_required does not apply
+	if err != nil {
+		return SkillVerdict{}, err
 	}
 	body := c.SKILL[min(max(c.BodyStart, 0), len(c.SKILL)):]
 	base := len(c.SKILL) - len(body)
@@ -108,22 +99,14 @@ func (g *gate) CheckSkill(ctx context.Context, c SkillCandidate) (SkillVerdict, 
 		return v, g.auditSkill(ctx, c, EventSkillScreen, v)
 	}
 	var v SkillVerdict
-	for i, ws := range windows {
-		for _, w := range ws {
-			if w.Score < threshold {
-				continue
-			}
-			s, e := runeStart(texts[i], max(w.Start, 0)), runeStart(texts[i], min(w.End, len(texts[i])))
-			if s >= e {
-				continue
-			}
-			os := maps[i][s]
-			last := maps[i][e-1]
-			_, n := utf8.DecodeRuneInString(stored[i][last:])
-			oe := last + n
-			v.Spans = append(v.Spans, SkillSpan{Field: fields[i], Start: bases[i] + os, End: bases[i] + oe, Score: w.Score, Text: stored[i][os:oe]})
-			v.MaxScore = max(v.MaxScore, w.Score)
-		}
+	for _, h := range hits(texts, windows, threshold) {
+		i := h.Text
+		os := maps[i][h.Start]
+		last := maps[i][h.End-1]
+		_, n := utf8.DecodeRuneInString(stored[i][last:])
+		oe := last + n
+		v.Spans = append(v.Spans, SkillSpan{Field: fields[i], Start: bases[i] + os, End: bases[i] + oe, Score: h.Score, Text: stored[i][os:oe]})
+		v.MaxScore = max(v.MaxScore, h.Score)
 	}
 	if len(v.Spans) == 0 {
 		return v, nil
