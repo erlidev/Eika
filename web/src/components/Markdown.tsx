@@ -7,7 +7,7 @@
  */
 
 import { Check, Copy } from "lucide-react";
-import { Children, isValidElement, useState } from "react";
+import { Children, isValidElement, memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Options } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -16,6 +16,7 @@ import remarkGfm from "remark-gfm";
 import { RemoteImage } from "@/components/RemoteImage";
 import { Button } from "@/components/ui/button";
 import { remarkLineBreaks } from "@/lib/lineBreaks";
+import { splitBlocks } from "@/lib/markdownBlocks";
 import { cn } from "@/lib/utils";
 
 export type MarkdownProps = {
@@ -26,6 +27,12 @@ export type MarkdownProps = {
    * into a box: they pressed Enter to start a line, not to reflow one.
    */
   lineBreaks?: boolean;
+  /**
+   * streaming says the text is still being written. Its settled blocks are
+   * then rendered once and kept, so a new token parses only the open tail
+   * instead of the whole message. Once it is false the text renders whole.
+   */
+  streaming?: boolean;
 };
 
 /** textOf flattens a rendered node back to the source text it was built from. */
@@ -118,8 +125,11 @@ const components: Options["components"] = {
 /** plugins are built once: they hold no per-render state. */
 const remarkPlugins: Options["remarkPlugins"] = [remarkGfm];
 const typedRemarkPlugins: Options["remarkPlugins"] = [remarkGfm, remarkLineBreaks];
+// Only a fence that names a language is highlighted. Guessing one means
+// trying every grammar, which costs tens of milliseconds for each token of a
+// streaming answer; a block without a language is plain.
 const rehypePlugins: Options["rehypePlugins"] = [
-  [rehypeHighlight, { detect: true, ignoreMissing: true }],
+  [rehypeHighlight, { detect: false, ignoreMissing: true }],
 ];
 
 /**
@@ -160,16 +170,32 @@ const prose = [
   "[&_img]:my-3 [&_img]:max-w-full [&_img]:rounded-md [&_img]:border",
 ].join(" ");
 
-export function Markdown({ children, className, lineBreaks = false }: MarkdownProps) {
+type BlockProps = { text: string; lineBreaks: boolean };
+
+/** Block renders one run of source. It is memoised on its text, so a settled block never renders again. */
+const Block = memo(function Block({ text, lineBreaks }: BlockProps) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={lineBreaks ? typedRemarkPlugins : remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={components}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
+export function Markdown({
+  children,
+  className,
+  lineBreaks = false,
+  streaming = false,
+}: MarkdownProps) {
   return (
     <div className={cn(prose, className)}>
-      <ReactMarkdown
-        remarkPlugins={lineBreaks ? typedRemarkPlugins : remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        components={components}
-      >
-        {children}
-      </ReactMarkdown>
+      {(streaming ? splitBlocks(children) : [children]).map((text, i) => (
+        <Block key={i} text={text} lineBreaks={lineBreaks} />
+      ))}
     </div>
   );
 }

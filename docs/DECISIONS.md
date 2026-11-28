@@ -1918,6 +1918,13 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
   frame, not one per token. Any other event or action folds the held deltas in
   first, which keeps the delivered order; a timer covers a hidden tab, where
   frames stop.
+- **Transcript code is highlighted only when its fence names a language, and
+  a streaming answer parses only its open tail.** Guessing a language tries
+  every grammar, which cost tens of milliseconds per token; an unlabelled
+  block is plain, as it is in the composer. While an answer streams,
+  `Markdown` splits it at blank lines (`lib/markdownBlocks.ts`) and renders
+  each settled block once; the finished answer renders whole, so it looks as
+  it would have without the split.
 - **No polling**: TanStack Query invalidated by events;
   `refetchOnWindowFocus` off.
 - One WebSocket per page with reference-counted topics.

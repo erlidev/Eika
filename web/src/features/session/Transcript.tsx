@@ -323,7 +323,7 @@ function Assistant({ item }: AssistantProps) {
   return (
     <article className="min-w-0">
       <h3 className="sr-only">Assistant</h3>
-      <Markdown>{item.text}</Markdown>
+      <Markdown streaming={item.streaming}>{item.text}</Markdown>
       {item.streaming && (
         <span
           aria-hidden
