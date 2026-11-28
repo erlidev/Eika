@@ -467,11 +467,8 @@ func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.
 				"session_id", s.ID, "run_id", runID, "total_tokens", gen.usage().TotalTokens)
 			return nil
 		}
-		for i, call := range reply.ToolCalls {
-			if err := a.runToolCall(ctx, s, runID, g, call); err != nil {
-				err = errors.Join(err, a.abandonToolCalls(ctx, s, runID, reply.ToolCalls[i:], err))
-				return a.fail(ctx, s, runID, err)
-			}
+		if err := a.runToolCalls(ctx, s, runID, g, reply.ToolCalls); err != nil {
+			return a.fail(ctx, s, runID, err)
 		}
 	}
 }
@@ -484,18 +481,6 @@ func (a *Agent) appendReply(ctx context.Context, s *Session, runID string, reply
 		return a.appendTerminal(ctx, s, runID, reply)
 	}
 	return a.append(ctx, s, runID, reply)
-}
-
-// runToolCall runs one tool call and records its result.
-func (a *Agent) runToolCall(ctx context.Context, s *Session, runID string, g *guard, call provider.ToolCall) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("run turn: %w", err)
-	}
-	result, err := a.callTool(ctx, s, runID, g, call)
-	if err != nil {
-		return err
-	}
-	return a.appendTerminal(ctx, s, runID, result)
 }
 
 // endTurn reports a turn that ended, and why, as turn.end.
@@ -539,10 +524,10 @@ func (a *Agent) abandonToolCalls(ctx context.Context, s *Session, runID string, 
 // callTool runs one tool call and reports it as tool.call and tool.result
 // events. A tool that fails for a reason the model can act on returns a result
 // with IsError set; an error here is the harness's own failure. A call the run
-// has now made three or more times in a row, with the same arguments, has a
-// warning added to its result: the model reads it, the call is not stopped and
-// nor is the run.
-func (a *Agent) callTool(ctx context.Context, s *Session, runID string, g *guard, c provider.ToolCall) (provider.Message, error) {
+// has now made repeat times in a row, three or more, with the same arguments,
+// has a warning added to its result: the model reads it, the call is not
+// stopped and nor is the run.
+func (a *Agent) callTool(ctx context.Context, s *Session, runID string, c provider.ToolCall, repeat int) (provider.Message, error) {
 	a.emit(ctx, s, event.TypeToolCall, event.ToolCall{
 		RunID:     runID,
 		CallID:    c.ID,
@@ -559,8 +544,8 @@ func (a *Agent) callTool(ctx context.Context, s *Session, runID string, g *guard
 		return provider.Message{}, err
 	}
 	a.notePrivate(ctx, s, c, ran, result)
-	if n := g.repeated(c); n >= repeatWarnAt {
-		result.Content += repeatWarning(c.Name, n)
+	if repeat >= repeatWarnAt {
+		result.Content += repeatWarning(c.Name, repeat)
 	}
 	a.emit(ctx, s, event.TypeToolResult, event.ToolResult{
 		RunID:      runID,

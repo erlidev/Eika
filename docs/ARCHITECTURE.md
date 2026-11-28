@@ -120,7 +120,8 @@ Run(ctx, session, text)
   turn: append user message -> turn.start
     provider.Stream(request) -> message.delta / reasoning.delta
     no tool calls? -> turn.end
-    each call in order: tool.call -> executor -> tool.output* -> tool.result
+    each call in order, consecutive read-only calls together (at most 4):
+      tool.call -> executor -> tool.output* -> tool.result
     deliver queued steering messages, call the model again
   after the turn: queued follow-ups start the next turn
 ```

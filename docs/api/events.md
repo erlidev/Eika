@@ -84,8 +84,10 @@ A turn emits `turn.start`, then `message.delta` for each piece of assistant
 text and `reasoning.delta` for each piece of the model's thinking. If that
 model attempt fails and is retried, `message.reset` tells the client to
 discard both before the next attempt starts. The turn then emits, for every
-tool call, `tool.call`, any number of `tool.output`, and `tool.result`. A turn
-that asked for tools calls the model again, so these repeat. Whenever the
+tool call, `tool.call`, any number of `tool.output`, and `tool.result`. The
+calls of one reply whose tools are read-only run together, so their events
+interleave: a client pairs them by `call_id`. Results are stored in call order.
+A turn that asked for tools calls the model again, so these repeat. Whenever the
 endpoint reports token usage, the turn emits `turn.progress`. The turn ends
 with `turn.end`, or with `run.error` if it failed.
 Before a model call the turn may compact the conversation, which emits

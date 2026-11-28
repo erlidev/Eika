@@ -796,6 +796,36 @@ labelled session's `web_fetch` and `bash`. Design: `design/sentry.md`.
   separate message beside the result (a notice the model might read as the
   user's).
 
+### Parallel read-only tool calls
+
+- **Consecutive read-only calls of one reply run together, up to four.** A
+  reply that asks for several calls used to run them one at a time, each waiting
+  for its gate decision, its tool and its database write. The loop now splits
+  the reply at every call whose tool is side-effecting (`tool.SideEffecting`:
+  anything not declared `ReadOnly`) and runs each run of two or more read-only
+  calls concurrently. A side-effecting call runs alone and is a barrier: it
+  starts after everything before it has finished and nothing after it starts
+  before it has. An unknown tool counts as side-effecting. `Decide` still runs
+  for every call, inside the call, as before.
+- **Results are stored in call order, as soon as their turn comes.** The
+  conversation and the session entries read as they did when the calls ran one
+  at a time, so the prefix the server caches does not change with how fast a
+  tool happened to be (see "Prefix stability"). Result `N` is stored when calls
+  `1..N` have finished, while later ones may still run. `tool.call` and
+  `tool.result` events are emitted as each call starts and ends, so they can
+  interleave; a client keys them by `call_id`. The repeated-call warning counts in
+  call order, before any call starts.
+- **A failure or a cancel answers every call exactly once.** The first call that
+  fails to run or to store ends the reply: the other calls of the run are
+  cancelled, those that already finished keep their result, and each that did
+  not is answered as abandoned (`abandonToolCalls`), as in a serial run.
+- **Rejected:** a bound above four (the sandbox and the gate are shared by
+  every run, and a reply rarely asks for more than a handful of reads);
+  reordering side-effecting calls past reads that follow them (a read after a
+  write may depend on it); storing a run's results in one transaction (it would
+  hold the earliest result back until the slowest call is done, and the
+  `agent.Store` wrappers each act per message).
+
 ### The stall timeout
 
 - **An attempt that receives no bytes for as long as it is allowed is aborted
