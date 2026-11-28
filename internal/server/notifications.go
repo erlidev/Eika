@@ -28,7 +28,7 @@ type notifications struct {
 
 func newNotifications(s *Server) *notifications {
 	ctx, cancel := context.WithCancel(context.Background())
-	client := fetch.NewClient()
+	client := fetch.NewClient(s.cfg.FetchFixtureHosts...)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &notifications{server: s, client: client, ctx: ctx, cancel: cancel}
 }

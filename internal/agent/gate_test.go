@@ -147,3 +147,31 @@ func TestReadsOfPrivateTextReachTheGate(t *testing.T) {
 		t.Fatalf("private reads = %v", got)
 	}
 }
+
+// runGate remembers the run each Decide named.
+type runGate struct {
+	stubGate
+	runs *[]string
+}
+
+func (g runGate) Decide(_ context.Context, a sentry.Action) (sentry.Verdict, error) {
+	*g.runs = append(*g.runs, a.Principal.Run)
+	return sentry.Verdict{Decision: sentry.Allow}, nil
+}
+
+// The gate keys a run's marks and holds by the harness's run id, which the
+// egress proxy and the Inbox also use: a turn's own id would never join them.
+func TestGateGetsTheHarnessRunID(t *testing.T) {
+	var runs []string
+	f := newFixtureWith(t, agent.Options{Gate: runGate{runs: &runs}, Run: func() string { return "run-row" }},
+		[]providertest.Step{
+			providertest.Calls("", providertest.Call("c1", "probe", map[string]any{})),
+			providertest.Text("done"),
+		}, callTool{name: "probe", run: func(context.Context) string { return "ran" }})
+	if err := f.agent.Run(context.Background(), f.session, provider.UserMessage("go")); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(runs) != 1 || runs[0] != "run-row" {
+		t.Errorf("gate saw runs %v, want [run-row]", runs)
+	}
+}

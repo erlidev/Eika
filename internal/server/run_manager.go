@@ -374,6 +374,7 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 	// The run uses the tools pinned by the agent snapshot.
 	rank := inference.NewRank(work.priority)
 	ag := s.newAgent(ep.client, sess, cfg, ex, nil, agent.Options{
+		Run:             active.runID,
 		RefreshSnapshot: refresh,
 		Location:        agent.PreambleLocation(loaded.Preamble),
 		Notices:         takeNotices,

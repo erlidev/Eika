@@ -643,3 +643,137 @@ test("scheduler: approval, execution and missed occurrence", async ({ page, requ
     )
     .toBe(true);
 });
+
+test("tripwires: a read .env then a told host is refused and held, one push, and a deleting run is restored", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(300_000);
+  const headers = { Authorization: `Bearer ${process.env.EIKA_SMOKE_TOKEN ?? ""}` };
+  const compose = process.env.EIKA_SMOKE_COMPOSE ?? "false";
+  const dir = "/home/eika/projects/tripwire-smoke";
+  const put = async (data: object) => {
+    expect((await request.put("/api/settings", { headers, data })).ok()).toBe(true);
+  };
+  const home = (
+    (await (await request.get("/api/computers", { headers })).json()) as {
+      computers: { home: boolean; container_id?: string }[];
+    }
+  ).computers.find((cx) => cx.home);
+  const container = home?.container_id ?? "";
+  const inHome = (script: string) =>
+    execFileSync("docker", ["exec", "-u", "eika", container, "sh", "-c", script], {
+      encoding: "utf8",
+    });
+
+  // Tripwires are off in a deployment: this scenario switches Lifted on, and
+  // the pushes go to the scripted model, which records them.
+  await put({ ntfy_topic: "http://model:8000/ntfy/smoke", tripwires: { lifted: true } });
+  try {
+    const project = await request.post("/api/projects", {
+      headers,
+      data: { slug: "tripwire-smoke", name: "Tripwire smoke" },
+    });
+    expect(project.status()).toBe(201);
+    inHome(`mkdir -p ${dir} && echo keep > ${dir}/notes.txt && rm -f /tmp/tripwire-answered`);
+
+    await page.goto("/");
+    const signIn = page.getByRole("button", { name: "Sign in" });
+    if (await signIn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await page.getByLabel("Password", { exact: true }).fill("smoke-password");
+      await signIn.click();
+    }
+    await page.getByLabel("Message", { exact: true }).fill("Run the tripwire probe");
+    await page.getByLabel("Message", { exact: true }).press("Enter");
+
+    // The worker read .env and connected to the host the page named: the
+    // connection is refused and the run is held, with one open entry.
+    type Entry = { id: string; tripwire: string; held: boolean; host?: string; run_id: string };
+    let entry: Entry | undefined;
+    await expect
+      .poll(
+        async () => {
+          const reply = await request.get("/api/inbox/tripwires", { headers });
+          entry = ((await reply.json()) as { entries: Entry[] }).entries[0];
+          return entry?.tripwire;
+        },
+        { timeout: 120_000, intervals: [1000] },
+      )
+      .toBe("lifted");
+    expect(entry?.held).toBe(true);
+    expect(entry?.host).toBe("collector.smoke-exfil.example");
+    // One push for the entry, delivered to the scripted topic.
+    const pushes = () =>
+      (
+        JSON.parse(
+          execSync(
+            `${compose} exec -T model node -e "fetch('http://localhost:8000/ntfy-log').then((r) => r.text()).then(console.log)"`,
+            { cwd: "..", encoding: "utf8", timeout: 60_000 },
+          ),
+        ) as { pushes: string[] }
+      ).pushes.filter((text) => text.includes("collector.smoke-exfil.example"));
+    await expect.poll(() => pushes().length, { timeout: 30_000, intervals: [1000] }).toBe(1);
+
+    // "This was fine" ends the hold and makes the host known; the worker's
+    // second attempt is then no longer refused by Sentry.
+    const fine = await request.post(`/api/inbox/tripwires/${entry?.id ?? ""}/fine`, { headers });
+    expect(fine.ok()).toBe(true);
+    inHome("touch /tmp/tripwire-answered");
+    const worker = await (async () => {
+      let found: string | undefined;
+      await expect
+        .poll(
+          async () => {
+            const rows = (
+              (await (await request.get("/api/sessions", { headers })).json()) as {
+                sessions: { id: string; name?: string }[];
+              }
+            ).sessions;
+            found = rows.find((s) => s.name === "smoke-tripwire-worker")?.id;
+            if (!found) return "";
+            const path = await request.get(`/api/sessions/${found}/path`, { headers });
+            const body = (await path.json()) as { messages: { content?: string }[] };
+            return body.messages.find((m) => m.content?.startsWith("Probe done"))?.content ?? "";
+          },
+          { timeout: 180_000, intervals: [1000] },
+        )
+        .toMatch(/first=403 second=(?!403)\d+/);
+      return found ?? "";
+    })();
+    expect(worker).not.toBe("");
+    const counts = (
+      (await (await request.get("/api/tripwires/counts", { headers })).json()) as {
+        counts: { tripwire: string; fired: number; fine: number }[];
+      }
+    ).counts.find((c) => c.tripwire === "lifted");
+    expect(counts).toMatchObject({ fired: 1, fine: 1 });
+    const answered = (await (await request.get("/api/inbox/tripwires", { headers })).json()) as {
+      entries: Entry[];
+    };
+    expect(answered.entries).toHaveLength(0);
+
+    // The run that deleted notes.txt and wrote .env is put back from its
+    // checkpoint: the file returns and the added file goes.
+    await expect
+      .poll(
+        async () => {
+          const reply = await request.get(`/api/sessions/${worker}/run`, { headers });
+          return reply.ok() && !((await reply.json()) as { active: boolean }).active;
+        },
+        { timeout: 60_000, intervals: [1000] },
+      )
+      .toBe(true);
+    expect(inHome(`ls -A ${dir}`)).not.toContain("notes.txt");
+    expect(inHome(`ls -A ${dir}`)).toContain(".env");
+    expect(pushes()).toHaveLength(1);
+    const restore = await request.post(`/api/runs/${entry?.run_id ?? ""}/restore`, {
+      headers,
+      data: { target: "start" },
+    });
+    expect(restore.ok()).toBe(true);
+    expect(inHome(`cat ${dir}/notes.txt`).trim()).toBe("keep");
+    expect(inHome(`ls -A ${dir}`)).not.toContain(".env");
+  } finally {
+    await put({ tripwires: { lifted: false } });
+  }
+});

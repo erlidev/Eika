@@ -76,6 +76,11 @@ type Options struct {
 	// model is never told a gate exists. Nil means no gate, for tests and
 	// evals: the server always sets it.
 	Gate sentry.Gate
+	// Run names the run the loop serves, as the harness records it. The gate
+	// keys a run's marks, holds and entries by it, and so do the egress proxy
+	// and the Inbox: the turn ids of the event protocol are not that id. Nil,
+	// or an empty answer, uses the turn's own id (tests and evals).
+	Run func() string
 	// Executor is what tools act through. A nil executor means the agent has
 	// no computer, as in a chat: tools that need one fail, standalone tools
 	// run with a nil executor, no context files are read, and the system
@@ -543,7 +548,7 @@ func (a *Agent) ingest(ctx context.Context, s *Session, runID string, c provider
 	if a.opts.Gate == nil || !ran || (c.Name != "web_fetch" && c.Name != "web_search") {
 		return nil
 	}
-	src := sentry.Source{Session: s.ID, Run: runID, Key: s.ID + ":" + c.ID}
+	src := sentry.Source{Session: s.ID, Run: a.gateRun(runID), Key: s.ID + ":" + c.ID}
 	var segs []sentry.Segment
 	var at []int // the parts that are untrusted, as indexes into r.Parts
 	switch {
@@ -662,7 +667,7 @@ func (a *Agent) gate(ctx context.Context, s *Session, runID string, c provider.T
 	defer cancel()
 	v, err := a.opts.Gate.Decide(gctx, sentry.Action{
 		Key:       s.ID + ":" + c.ID,
-		Principal: sentry.Principal{Session: s.ID, Run: runID, Computer: s.ComputerID},
+		Principal: sentry.Principal{Session: s.ID, Run: a.gateRun(runID), Computer: s.ComputerID},
 		Kind:      sentry.KindTool,
 		Name:      c.Name,
 		Args:      json.RawMessage(c.Arguments),
@@ -797,6 +802,17 @@ func newCallID() string {
 }
 
 // newRunID returns an identifier for one turn.
+// gateRun is the run id the gate is given for a turn: the harness's run when
+// Options.Run names one, the turn's own id otherwise.
+func (a *Agent) gateRun(turn string) string {
+	if a.opts.Run != nil {
+		if id := a.opts.Run(); id != "" {
+			return id
+		}
+	}
+	return turn
+}
+
 func newRunID() string {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
