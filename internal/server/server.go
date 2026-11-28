@@ -166,6 +166,9 @@ type Server struct {
 
 	// computerLocks hands out the lock of one computer's lifecycle.
 	computerLocks computerLocks
+	// helpers holds the leases on the memory computer and the skills
+	// installer, which the idle sweep stops when no operation holds one.
+	helpers helperLeases
 
 	// loginMu makes sign-in attempts take turns, which bounds how fast a
 	// password can be guessed without locking its owner out.

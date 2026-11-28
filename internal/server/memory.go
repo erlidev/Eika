@@ -127,7 +127,7 @@ func (s *Server) recoverMemory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w := memory.NewWriter(&memoryFiles{fresh: func(ctx context.Context) (memory.Files, error) { return s.MemoryRepository(ctx) }, log: s.log, cur: r}, s.deps.Store)
+	w := memory.NewWriter(&memoryFiles{fresh: func(ctx context.Context) (memory.Files, error) { return s.MemoryRepository(ctx) }, lease: s.leaseMemory, log: s.log, cur: r}, s.deps.Store)
 	w.SetScreen(s.screenMemoryFile)
 	w.SetOnChange(s.publishMemoryChange)
 	rep, err := w.Reconcile(ctx)
@@ -293,9 +293,13 @@ func (m memoryCheck) CheckMemory(ctx context.Context, c sentry.MemoryCandidate) 
 // (its container removed, the host restarted), so a failure drops the cache,
 // ensures the computer again and tries once more. Every operation is safe to
 // repeat: a write replaces the file and a commit with nothing staged is a no-op.
+// Each operation holds a lease on the computer, which starts it if the idle
+// sweep stopped it.
 type memoryFiles struct {
 	// fresh ensures the computer and returns a repository for it as it is now.
 	fresh func(context.Context) (memory.Files, error)
+	// lease holds the computer for one operation; nil holds nothing.
+	lease func(context.Context) (func(), error)
 	log   *slog.Logger
 	mu    sync.Mutex
 	cur   memory.Files
@@ -330,6 +334,14 @@ func retryable(ctx context.Context, err error) bool {
 }
 
 func memoryFilesDo[T any](ctx context.Context, f *memoryFiles, op func(memory.Files) (T, error)) (T, error) {
+	if f.lease != nil {
+		release, err := f.lease(ctx)
+		if err != nil {
+			var none T
+			return none, err
+		}
+		defer release()
+	}
 	r := f.current()
 	v, err := op(r)
 	if !retryable(ctx, err) {

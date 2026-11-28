@@ -51,6 +51,22 @@ func (i *idleComputers) used(computerID string, at time.Time) {
 	}
 }
 
+// lastUse returns when a computer was last seen in use, and false when it has
+// not been seen.
+func (i *idleComputers) lastUse(computerID string) (time.Time, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	at, seen := i.lastUsed[computerID]
+	return at, seen && !at.IsZero()
+}
+
+// forget drops what is known of a computer's use.
+func (i *idleComputers) forget(computerID string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	delete(i.lastUsed, computerID)
+}
+
 // watch sweeps once a minute until ctx is cancelled.
 func (i *idleComputers) watch(ctx context.Context) {
 	ticker := time.NewTicker(idleSweepInterval)
@@ -74,6 +90,7 @@ func (i *idleComputers) sweep(ctx context.Context, now time.Time) {
 	if timeout == 0 {
 		return
 	}
+	i.sweepHelpers(ctx, now, timeout)
 	all, err := s.deps.Store.Computers(ctx)
 	if err != nil {
 		s.log.Error("list computers for the idle sweep", "error", err)
