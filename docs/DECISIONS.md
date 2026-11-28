@@ -1912,6 +1912,12 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
   the state in `transcript.ts`) keyed by `run_id`
   for live turns and `entry_id` for stored entries, so content arriving twice
   draws once and a scripted event list is the whole test.
+- **Streamed text is applied once per animation frame.** `store.ts` holds
+  `message.delta`, `reasoning.delta` and `tool.output` events and folds the
+  run of them in with one state change, so a fast model costs one render per
+  frame, not one per token. Any other event or action folds the held deltas in
+  first, which keeps the delivered order; a timer covers a hidden tab, where
+  frames stop.
 - **No polling**: TanStack Query invalidated by events;
   `refetchOnWindowFocus` off.
 - One WebSocket per page with reference-counted topics.

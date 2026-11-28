@@ -52,7 +52,8 @@ one that holds client state of its own.
   on in `preferences.ts`.
 - `escape.ts` decides whether an `Esc` belongs to the run or to the dialog,
   select, or text field on top of it.
-- `store.ts` is a thin Zustand shell around that reducer. It owns which
+- `store.ts` is a thin Zustand shell around that reducer. It folds streamed
+  text in once per animation frame and every other event at once. It owns which
   session is open, which model its next run uses, and the composer's
   draft and its images, which are here because rewinding a message puts both
   back in the box and the two components are not each other's parents. `open` parks the draft, images and model of the session it leaves and restores
