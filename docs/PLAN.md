@@ -675,9 +675,9 @@ phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
       is on, so repositories pack themselves; nested repositories and files
       over 10 MB are not in a commit, and the restore must leave them alone
       rather than delete them.
-- [ ] **P4b-14**: Remote images in model output load only when their URL's source
+- [x] **P4b-14**: Remote images in model output load only when their URL's source
       is `user`, `search` or `content`; otherwise the UI shows a link. Reads the
-      index of P4b-02.
+      index of P4b-02. Built as `RemoteImage.tsx`; see `PLAN_LOG.md`.
 
 ### Stage D: measurement and close
 

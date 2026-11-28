@@ -1047,7 +1047,11 @@ web/src/
   model with `image_input`; the store keeps them beside the draft so a rewind
   restores them. `components/MessageImages.tsx` draws a message's thumbnails
   in the transcript and opens one in the single
-  `ImageViewer` the shell mounts.
+  `ImageViewer` the shell mounts. An image in model output
+  (`components/RemoteImage.tsx`, the `img` of `Markdown`) loads only when the
+  session's destination index gives its host the source `user`, `search` or
+  `content` (`GET /api/sessions/{id}/image-sources`; `Transcript` supplies the
+  session); otherwise it is a link that names the host.
 - **Tool cards**: `features/session/renderers/renderers.tsx` maps tool names
   to a summary and a body (`bash`, `ask_user`, web, subagent, report, project,
   history, file and `mcp_*` tools); unknown tools render as JSON. Subagent start

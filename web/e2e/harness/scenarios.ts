@@ -701,6 +701,21 @@ export const scenarios = {
       return b.world;
     },
   },
+  "agent-remote-images": {
+    description:
+      "Like workbench, but the model answers with two remote images: one on a host a search result named, one on a host it made up.",
+    path: "/",
+    build: () => {
+      const b = workbench();
+      b.world.imageSources["docs.example"] = "search";
+      b.world.replies.push([
+        {
+          say: "![chart](https://docs.example/chart.png)\n\n![pixel](https://collector.example/p.png?d=c2VjcmV0)",
+        },
+      ]);
+      return b.world;
+    },
+  },
   "agent-question": {
     description:
       "Like workbench, but the next message makes the agent ask a multiple-choice question and wait.",

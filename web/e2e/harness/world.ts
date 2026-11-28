@@ -113,6 +113,8 @@ export type World = {
   tools: Tool[];
   /** entries holds each session's tree, keyed by session id, in insertion order. */
   entries: Record<string, Entry[]>;
+  /** imageSources is where each host first appeared, for every session; a host not listed is `model`. */
+  imageSources: Record<string, string>;
   runs: Record<string, Run>;
   /** activeRuns maps a session to the run that is going on it. */
   activeRuns: Record<string, string>;
@@ -269,6 +271,7 @@ export function emptyWorld(): World {
     untitled: [],
     tools: toolCatalog(),
     entries: {},
+    imageSources: {},
     runs: {},
     activeRuns: {},
     questions: [],

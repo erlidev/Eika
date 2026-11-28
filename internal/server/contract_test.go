@@ -136,6 +136,7 @@ var routeWire = map[string]wire{
 	"POST /api/sessions/{id}/head":   {status: http.StatusOK, request: setHeadRequest{}, response: sessionBody{}},
 
 	"GET /api/sessions/{id}/context":         {status: http.StatusOK, response: contextResponse{}},
+	"GET /api/sessions/{id}/image-sources":   {status: http.StatusOK, response: imageSourcesResponse{}},
 	"GET /api/sessions/{id}/prediction":      {status: http.StatusOK, response: predictionResponse{}},
 	"GET /api/sessions/{id}/calls":           {status: http.StatusOK, response: callsResponse{}},
 	"GET /api/sessions/{id}/calls/{call_id}": {status: http.StatusOK, response: contextResponse{}},

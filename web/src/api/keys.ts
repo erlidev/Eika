@@ -13,6 +13,7 @@ export const queryKeys = {
   home: () => ["home"] as const,
   session: (id: string) => ["session", id] as const,
   sessionOutline: (id: string) => ["session", id, "outline"] as const,
+  imageSource: (id: string, host: string) => ["session", id, "image-source", host] as const,
   runStatus: (sessionId: string) => ["session", sessionId, "run"] as const,
   /** sessionContext is the prefix of what the session's next request is expected to be. */
   sessionContext: (id: string) => ["session", id, "context"] as const,

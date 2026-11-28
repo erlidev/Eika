@@ -1,5 +1,17 @@
 # Plan log
 
+## P4b-14 — Remote images by source (2026-11-28)
+
+Markdown's `img` is now `RemoteImage`. It asks `GET /api/sessions/{id}/image-sources`
+(host to source from the P4b-02 index; a host with no record, or no valid host, is
+`model`) and loads the image only for `user`, `search` or `content`. Anything else,
+including while the lookup runs or fails and outside a transcript, is a link with the
+host beside it. `data:` images load; relative URLs show as text. The Transcript supplies
+the session. Tests: the handler's `model` default (Go), the rule through the component
+(Vitest), and a Playwright spec that checks the made-up host is never requested. No
+existing baseline changed. Choices are in DECISIONS. `make smoke` ran with this item
+(P4b-13 added routes it had not seen); result below.
+
 ## P4b-13 — Restore and pruning (2026-11-28)
 
 The session's status strip offers Restore files on a finished run (`RestoreFiles.tsx`),

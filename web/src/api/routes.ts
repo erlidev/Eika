@@ -22,6 +22,7 @@ import type {
   GlobalInstructions,
   Halt,
   GuardHealth,
+  ImageSources,
   HaltRequest,
   MCPPromptResult,
   MCPServer,
@@ -157,6 +158,18 @@ export function updateSession(id: string, input: UpdateSession): Promise<Session
 /** getSessionOutline reads the whole tree without payloads. */
 export function getSessionOutline(id: string, signal?: AbortSignal): Promise<SessionOutline> {
   return request<SessionOutline>(`/api/sessions/${encodeURIComponent(id)}/outline`, { signal });
+}
+
+/** getImageSources says where each host first appeared in a session. */
+export function getImageSources(
+  id: string,
+  hosts: string[],
+  signal?: AbortSignal,
+): Promise<ImageSources> {
+  const query = hosts.map((h) => `host=${encodeURIComponent(h)}`).join("&");
+  return request<ImageSources>(`/api/sessions/${encodeURIComponent(id)}/image-sources?${query}`, {
+    signal,
+  });
 }
 
 /** setSessionHead moves the head so the next run continues from an entry. */

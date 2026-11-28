@@ -2854,6 +2854,19 @@
         ]
       }
     },
+    "GET /api/sessions/{id}/image-sources": {
+      "status": 200,
+      "response": {
+        "object": {
+          "session_id": "string",
+          "sources": {
+            "nullable": {
+              "map": "string"
+            }
+          }
+        }
+      }
+    },
     "GET /api/sessions/{id}/outline": {
       "status": 200,
       "response": {

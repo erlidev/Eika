@@ -193,6 +193,17 @@ sees.
 `compaction` entry replaces the messages before it with a user message that
 carries its summary and has `"summary": true`, followed by the ones it kept.
 
+### `GET /api/sessions/{id}/image-sources`
+
+Where hosts first appeared in the session: the local destination index that
+Sentry keeps. The UI loads a remote image in model output only when its host's
+source is `user`, `search` or `content`. Query: `host`, repeated, at most 50
+(`400` beyond that).
+
+`200` with `{"session_id": string, "sources": {host: source}}`, keyed by the
+hosts as sent. `source` is `user`, `search`, `content` or `model`; a host with
+no record, and a string that is not a host, is `model`. `404` for no session.
+
 ### `GET /api/halt`
 
 Whether Eika is halted. Returns `200` with `halted` (boolean) and, while halted,

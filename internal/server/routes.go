@@ -102,6 +102,7 @@ func (s *Server) resourceRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sessions/{id}/head", s.handleSetSessionHead)
 	api.HandleFunc("GET /api/sessions/{id}/context", s.handleSessionContext)
 	api.HandleFunc("GET /api/sessions/{id}/prediction", s.handleSessionPrediction)
+	api.HandleFunc("GET /api/sessions/{id}/image-sources", s.handleImageSources)
 	api.HandleFunc("GET /api/sessions/{id}/calls", s.handleSessionCalls)
 	api.HandleFunc("GET /api/sessions/{id}/calls/{call_id}", s.handleSessionCall)
 

@@ -3206,3 +3206,12 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   gate. Only runs in a project have them; the home session works outside any tree.
   A routine's or worker's run in a project on a computer whose daemon is older than
   this item fails its checkpoint and goes on.
+- **Remote images load by host, from the session's index.** The UI asks
+  `GET /api/sessions/{id}/image-sources` for the source of each image host and
+  loads the image only for `user`, `search` or `content`; `model`, an unknown
+  host, a lookup still in flight or a failed one, and a transcript with no
+  session all show a link that names the host. The index is per host, so a URL
+  the model built on a host a page named still loads: the rule keeps out hosts
+  the model made up, as the design says, not paths on named hosts. `data:`
+  images need no request and load; a relative URL is not an image the app
+  serves, so it is shown as text. Images always load with no referrer.

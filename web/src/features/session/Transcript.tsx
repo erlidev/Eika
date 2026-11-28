@@ -22,6 +22,7 @@ import {
 
 import type { MessageImage } from "@/api/types";
 import { Markdown } from "@/components/Markdown";
+import { ImageSession } from "@/components/RemoteImage";
 import { ScrollRegion } from "@/components/ScrollRegion";
 import { MessageImages } from "@/components/MessageImages";
 import { Button } from "@/components/ui/button";
@@ -157,108 +158,110 @@ export function Transcript({ sessionId, pages, empty, readOnly = false }: Transc
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <div
-        ref={scroller}
-        // `relative` is load-bearing: the visually hidden headings inside the
-        // rows are absolutely positioned at their place in the flow, so
-        // without a containing block here they escape this scroller and
-        // stretch the page itself by the transcript's scrolled height.
-        className="relative min-h-0 flex-1 overflow-y-auto"
-        onScroll={() => {
-          const el = scroller.current;
-          if (!el) return;
-          setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight <= bottomSlackPx);
-        }}
-      >
-        {pages.hasOlder && (
-          <div className="flex justify-center px-4 pt-4">
-            <Button size="sm" variant="secondary" disabled={pages.loading} onClick={loadOlder}>
-              {pages.loading ? "Loading older messages…" : "Load older messages"}
-            </Button>
-          </div>
-        )}
-        {pages.error !== undefined && (
-          <div
-            role="alert"
-            className="text-destructive flex items-center justify-center gap-2 p-3 text-xs"
-          >
-            {failureText("load messages", pages.error)}
-            <Button size="sm" variant="secondary" onClick={pages.retry}>
-              Retry
-            </Button>
-          </div>
-        )}
-        {rendered.length === 0 ? (
-          <div className="text-muted-foreground flex h-full items-center justify-center p-8 text-sm">
-            {empty ?? "No messages yet."}
-          </div>
-        ) : (
-          <Profiler
-            id="transcript"
-            onRender={(_id, _phase, duration) => {
-              if (!__EIKA_MEASURE_HISTORY__) return;
-              const measurement = window.eikaHistoryMeasurement;
-              if (measurement) {
-                measurement.commits.push({ duration, rows: measurement.rows });
-                measurement.rows = 0;
-              }
-            }}
-          >
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-5">
-              {rendered.map((item) => (
-                <div key={item.key} data-transcript-row>
-                  <Item
-                    item={item}
-                    openTool={
-                      item.kind === "tool" &&
-                      (waitingCalls.has(item.callId) ||
-                        // A watched subagent's stored question has no live event on reload.
-                        (readOnly && item.name === "ask_user" && !item.done))
-                    }
-                    readOnly={readOnly}
-                    onRewind={
-                      idle && item.kind === "user" && rewindable.has(item.entryId ?? "")
-                        ? onRewind
-                        : undefined
-                    }
-                  />
-                </div>
-              ))}
-              <CutOff reason={stopReason} />
-              <div ref={bottom} />
+    <ImageSession value={sessionId}>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scroller}
+          // `relative` is load-bearing: the visually hidden headings inside the
+          // rows are absolutely positioned at their place in the flow, so
+          // without a containing block here they escape this scroller and
+          // stretch the page itself by the transcript's scrolled height.
+          className="relative min-h-0 flex-1 overflow-y-auto"
+          onScroll={() => {
+            const el = scroller.current;
+            if (!el) return;
+            setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight <= bottomSlackPx);
+          }}
+        >
+          {pages.hasOlder && (
+            <div className="flex justify-center px-4 pt-4">
+              <Button size="sm" variant="secondary" disabled={pages.loading} onClick={loadOlder}>
+                {pages.loading ? "Loading older messages…" : "Load older messages"}
+              </Button>
             </div>
-          </Profiler>
-        )}
-      </div>
-      {/*
+          )}
+          {pages.error !== undefined && (
+            <div
+              role="alert"
+              className="text-destructive flex items-center justify-center gap-2 p-3 text-xs"
+            >
+              {failureText("load messages", pages.error)}
+              <Button size="sm" variant="secondary" onClick={pages.retry}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {rendered.length === 0 ? (
+            <div className="text-muted-foreground flex h-full items-center justify-center p-8 text-sm">
+              {empty ?? "No messages yet."}
+            </div>
+          ) : (
+            <Profiler
+              id="transcript"
+              onRender={(_id, _phase, duration) => {
+                if (!__EIKA_MEASURE_HISTORY__) return;
+                const measurement = window.eikaHistoryMeasurement;
+                if (measurement) {
+                  measurement.commits.push({ duration, rows: measurement.rows });
+                  measurement.rows = 0;
+                }
+              }}
+            >
+              <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-5">
+                {rendered.map((item) => (
+                  <div key={item.key} data-transcript-row>
+                    <Item
+                      item={item}
+                      openTool={
+                        item.kind === "tool" &&
+                        (waitingCalls.has(item.callId) ||
+                          // A watched subagent's stored question has no live event on reload.
+                          (readOnly && item.name === "ask_user" && !item.done))
+                      }
+                      readOnly={readOnly}
+                      onRewind={
+                        idle && item.kind === "user" && rewindable.has(item.entryId ?? "")
+                          ? onRewind
+                          : undefined
+                      }
+                    />
+                  </div>
+                ))}
+                <CutOff reason={stopReason} />
+                <div ref={bottom} />
+              </div>
+            </Profiler>
+          )}
+        </div>
+        {/*
         The bubbles are not live regions: a region that grew by a token would
         read the whole sentence again on every delta. One region reports that
         the turn started and then reads the reply once it is whole.
       */}
-      <p role="status" aria-live="polite" className="sr-only">
-        {announcement}
-      </p>
-      {rewind.isError && (
-        <p role="alert" className="text-destructive border-t px-4 py-2 text-xs">
-          {failureText("rewind the conversation", rewind.error)}
+        <p role="status" aria-live="polite" className="sr-only">
+          {announcement}
         </p>
-      )}
-      {!following && rendered.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
-          <Button
-            size="sm"
-            variant="secondary"
-            // eslint-disable-next-line no-restricted-syntax -- It floats over the transcript, so it casts a shadow.
-            className="pointer-events-auto shadow-md"
-            onClick={jumpToLatest}
-          >
-            <ArrowDown aria-hidden className="size-3.5" />
-            Jump to latest
-          </Button>
-        </div>
-      )}
-    </div>
+        {rewind.isError && (
+          <p role="alert" className="text-destructive border-t px-4 py-2 text-xs">
+            {failureText("rewind the conversation", rewind.error)}
+          </p>
+        )}
+        {!following && rendered.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
+            <Button
+              size="sm"
+              variant="secondary"
+              // eslint-disable-next-line no-restricted-syntax -- It floats over the transcript, so it casts a shadow.
+              className="pointer-events-auto shadow-md"
+              onClick={jumpToLatest}
+            >
+              <ArrowDown aria-hidden className="size-3.5" />
+              Jump to latest
+            </Button>
+          </div>
+        )}
+      </div>
+    </ImageSession>
   );
 }
 
