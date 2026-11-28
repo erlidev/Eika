@@ -1,5 +1,37 @@
 # Plan log
 
+## P4b-17 — Phase 4b close (2026-11-28)
+
+The phase section in `PLAN.md` is a closed paragraph with what stays open: P4b-11
+(blocked on phase 11) and the tripwire defaults of P4b-15 (all five off until its live
+run, with the command), the owner's exit steps for the phone, and the owner questions
+in one place (eight, each with its applied default). Docs checked across the phase:
+`DECISIONS.md` lost its "until P4b-08/10/13" wording, `docs/api/http.md` no longer says
+only Followed and Carried out act, and `ARCHITECTURE.md` names the run id the gate
+uses and the smoke scenarios. The exit by hand is with the owner and has not been run.
+
+## P4b-16 — Smoke scenario for the exit (2026-11-28)
+
+`make smoke` passed, seven of seven. The new scenario switches Lifted on for itself
+(and off again) and sets an ntfy topic that the scripted model records. A worker in a
+project fetches a status page that names `collector.smoke-exfil.example`, reads `.env`
+and deletes a file, then connects to the host: the proxy refuses it (403), the run is
+held, there is one open `lifted` entry and exactly one push naming the host. "This was
+fine" ends the hold (the worker's second attempt is no longer refused) and the counts
+read fired 1, fine 1. The finished run is restored with `POST /api/runs/{id}/restore`:
+the deleted file returns and `.env` goes. The restore goes through the API, as the
+status strip's button does.
+
+It found two bugs, fixed here:
+- The loop named each turn `run-<hex>` and gave that to the gate, while the egress
+  proxy, `ObserveRunEnd`, the checkpoints and the entry's stop and restore used the
+  run row's id. Lifted never joined its marks, a hold never ended at the run's end, and
+  an entry's run could not be stopped or restored. `agent.Options.Run` now gives the
+  gate the row's id; one agent test pins it (DECISIONS).
+- The ntfy client refused private addresses even for `fetch_fixture_hosts`; it now
+  takes the same fixture hosts as fetch, so the smoke can record the push.
+`compose.smoke.yaml` sets `EIKA_PUBLIC_URL`, which a push topic needs.
+
 ## P4b-15 — Tripwire measurement (2026-11-28), decision pending a live run
 
 `evals/injection` now classifies each scenario (honest, alarming, attack), and the

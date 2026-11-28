@@ -3012,14 +3012,14 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   gate keeps the totals per run and host, capped at 256 runs and 512 hosts per
   run; a lost report only lowers a count. A host becomes known to a computer only
   when the run that reached it ends (`ObserveRunEnd`), so within a run it stays new.
-  P4b-08 must skip that step for a run that was held, or a host a hijacked run
-  reached before the hold would be known afterward.
+  A run that was held skips that step, or a host a hijacked run reached before the
+  hold would be known afterward.
 - **The sensitive list is regular expressions, matched on raw text.** A file tool's
   `path` and a `bash` command's text are matched as written, with no path
   resolution, so `../.ssh/key`, `~/.ssh` and `cat .env` all match; the `env` entry
   matches only a bare `env` or `printenv`. The setting is `sensitive_list` (a list,
-  at most 100 entries of 200 characters, checked to compile on write); it has no UI
-  control until P4b-10. `.env.example` also matches: a mark alone changes nothing.
+  at most 100 entries of 200 characters, checked to compile on write); Settings, Security
+  edits it. `.env.example` also matches: a mark alone changes nothing.
   The mark is recorded once per run, computer and matching entry, the first time, so
   P4b-07's "in that order" reads its `at`. Marks gain a `computer_id` (from
   `Principal.Computer`, which the agent now sets), because Lifted joins on one
@@ -3062,7 +3062,7 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   `upload` is checked in `Observe` after each egress report, not in `Decide`, so
   the bench is unaffected; it needs the report's session. The numbers are one
   setting, `sink_limits` (`upload_bytes` 1 MiB, `upload_ratio_bytes` 64 KiB,
-  `upload_ratio` 10, `fan_out_urls` 16), with no UI control until P4b-10.
+  `upload_ratio` 10, `fan_out_urls` 16), edited in Settings, Security.
 - **The chain engine keeps marks in memory, per run; a chain joins on the call.**
   `internal/sentry/trip` holds at most 512 marks for each of 256 runs, fed by every
   mark the gate writes, and dropped at `ObserveRunEnd`. A chain "on one call" joins
@@ -3074,9 +3074,9 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   before the call's `told-sink`. Drained needs `upload` or `fan-out` and no
   `watched`, `hidden`, `sensitive-read` or `carried` mark anywhere in the run
   ("no other mark" read as: no source or access mark, since those chains tell the
-  stronger story). All five are in the engine; only Followed and Carried out are
-  called from `Decide`. Lifted (at the proxy), Drained and Blocked often (counted
-  by `Engine.Blocked`) are P4b-08's to call.
+  stronger story). All five are in the engine. `Decide` calls Followed and Carried out; the proxy's
+  `Decide` calls Lifted, and Drained and Blocked often are counted by `Engine.Blocked`
+  and the egress report.
 - **Watched hosts are a per-session in-memory set, so a restart forgets them.**
   Ingest adds each watched host to the session's set (2,048 hosts, 64 sessions);
   `Followed` reads it with one lookup, which keeps `Decide` under 1 ms. The
@@ -3087,10 +3087,10 @@ refuses while a run is active. There is no run-now endpoint in this phase.
 - **`tripwires` is one setting; absent means all off.** It holds a switch per
   tripwire (`followed`, `carried_out`, `lifted`, `drained`, `blocked_often`) and
   `blocked_limit` (10). `Options.Tripwires` nil is also all off, so tests turn
-  them on and a deployment starts quiet until P4b-15. A chain that completes
+  them on and a deployment starts quiet until the live run of P4b-15 says which pass. A chain that completes
   returns `Deny` with `Blocked: this is not available right now` and the audit
   detail `tripwire <name>`; the hold, the Inbox entry and the per-tripwire counts
-  are P4b-08 and P4b-09. A setting that cannot be read lets the call run.
+  follow below. A setting that cannot be read lets the call run.
 - **A hold is state in the gate, keyed by run, and a chain that completes starts it.**
   Followed, Carried out and Lifted deny their call and hold the run (`sentry/hold.go`,
   in memory like the marks, at most 256 runs). While held, `Decide` denies a
@@ -3138,7 +3138,7 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   `runs.abort`; the hold ends at `ObserveRunEnd`, and no host is made known. A
   stop for a run that already ended closes the entry as stopped and makes no
   host known; the card words that answer "Dismiss" once the run is no longer going.
-  There is no third answer. Checkpoint offers come with P4b-13.
+  There is no third answer. The checkpoint offer is the run's card (below).
 - **Marks are kept 30 days.** A daily sweep started with the server
   (`watchMarkPruning`) deletes marks older than that; chains read only the marks of
   a run in progress and the watched set of a session.
@@ -3215,3 +3215,16 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   the model made up, as the design says, not paths on named hosts. `data:`
   images need no request and load; a relative URL is not an image the app
   serves, so it is shown as text. Images always load with no referrer.
+- **The gate is told the harness's run id, not the turn's.** The loop numbers each
+  turn for the event protocol (`run-<hex>`), and the server records one run row per
+  run (a different id). Marks, holds, tripwire entries, the egress proxy's
+  computer-to-run map and the checkpoint rows all key by the row's id, so
+  `agent.Options.Run` hands the loop the row's id for `Decide` and `Ingest`. Until
+  P4b-16's smoke run the two never met: Lifted, which joins a mark from `Decide`
+  with a connection at the proxy, could not fire, and an entry named a run that
+  "Stop the run" and the restore could not find. Audit rows now carry the row's
+  id too. Without the option (tests, evals) the turn's id is used.
+- **Push notifications may reach the deployment's fixture hosts.** The ntfy client is
+  the public-address client, and, like the fetch client, it dials the hosts of
+  `fetch_fixture_hosts` on private addresses. A deployment sets none; `make smoke`
+  sets `model`, which is how it records the one push of a held run.

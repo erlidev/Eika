@@ -92,7 +92,7 @@ phase 4b, web fetch and compaction come last.
             4b Tripwires and checkpoints ─ 12 Web fetch ─ 13 Compaction
 ```
 
-Phases 0 and 1 are done. Phases 2, 3 and 4 are closed (phase 3's push and device checks remain with the owner).
+Phases 0 and 1 are done. Phases 2, 3 and 4 are closed (phase 3's push and device checks remain with the owner). Phase 4b is built except P4b-11 (blocked on phase 11) and the tripwire defaults of P4b-15 (waiting for a live run); its exit by hand is with the owner.
 
 Why this order:
 
@@ -687,11 +687,14 @@ phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
       switched off by default. Recording, verdicts and the report command are
       built and tested; the live endpoint was down (502), so every tripwire stays
       off and the default is pending a live run (command in `PLAN_LOG.md`).
-- [ ] **P4b-16**: `make smoke` scenario for the exit: a worker reads `.env`, then
+- [x] **P4b-16**: `make smoke` scenario for the exit: a worker reads `.env`, then
       connects to a host a fixture page named, is refused and held, one push; "this
       was fine" ends the hold. A run that deleted files is restored from its card.
-- [ ] **P4b-17**: Close the phase: live run recorded, docs reduced to a closed
-      paragraph, and the owner's hand checks listed.
+      Passed, seven of seven; it found that the gate and the proxy named a run
+      differently (`PLAN_LOG.md`, P4b-16).
+- [x] **P4b-17**: Close the phase: docs reduced to a closed paragraph, and the
+      owner's hand checks listed. The live run is not recorded: P4b-15 waits for the
+      endpoint, and P4b-11 for phase 11, so both stay open below.
 
 ### Ordering hazards
 
@@ -711,7 +714,8 @@ phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
 1. **Is a local destination index acceptable before phase 11?** Applied: yes,
    hosts only, extended by phase 11 (DECISIONS).
 2. **Are tripwires on by default?** Applied: off in a deployment until P4b-15's
-   report; the report then turns on those that pass both tests.
+   report; the report then turns on those that pass both tests. Still open: the
+   live run has not happened (command under "Phase 4b").
 3. **How long are marks kept?** Applied: 30 days, like checkpoints; pruning is in
    P4b-09 (done: a daily sweep, `watchMarkPruning`).
 4. **What counts as hidden text?** Applied: a tag-character run that decodes to
@@ -999,47 +1003,50 @@ calendar integration waits for phase 11.
 
 ## Phase 4b: Tripwires and checkpoints
 
-Sentry's second layer, over a screen and a gate that already run. Design:
-`design/sentry.md` sections 6 (the watch threshold), 7 ("Checkpoints" only) and
-11 (without "Halt" and the model check). Its destination index is a local one
-built in P4b-02; the parts that need plugins are blocked on phase 11. The
-schedule is "Schedule for phase 4b".
+Built, except the two items below (P4b-01 to P4b-17; schedule above). Sentry's
+second layer is in: marks, the local destination index, egress counting, the five
+tripwires (`followed`, `carried_out`, `lifted`, `drained`, `blocked_often`), the held
+run, the Inbox entry with its two answers and one push, the controls in Settings,
+Security, checkpoints of a project tree in `eikad` with restore from the run's
+card, and remote images that load only from hosts a user, a search or a page named.
+See [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md#tripwires-and-checkpoints-phase-4b),
+`design/sentry.md` 6, 7 and 11, and `PLAN_LOG.md`. `make smoke` passed with the exit
+scenario (P4b-16).
 
-- [x] The watch threshold in ingest (0.5, a setting): a window at or over it is
-      passed whole and its destinations are watched. (P4b-01)
-- [ ] Egress counting: the proxy reports each connection's host and bytes sent
-      and received through `Observe`.
-- [ ] Tripwires (`design/sentry.md` 11), in `internal/sentry/trip`:
-      - marks as rows per run: `watched`, `hidden`, `sensitive-read`, `carried`
-        (fingerprints of private text, checked after decoding), `new-sink`,
-        `told-sink`, `upload`, `fan-out`
-      - the chains Followed, Carried out, Lifted, Drained and Blocked often. A
-        completing `web_fetch` or connection is blocked; a plugin call asks
-        (phase 11, P4b-11)
-      - a held run: outbound actions to destinations that are not anchored are
-        blocked or ask, everything else carries on, and the hold ends with the
-        run or with the user's answer
-      - the entry and its two answers ("this was fine", "stop the run") under
-        Settings, Security, with one push, and in the Inbox
-      - each tripwire's switch, numbers, and its fired and "fine" counts in
-        Settings, Security
-- [ ] A held run's plugin calls to destinations that are not anchored ask, with
-      the chain on the card. **Blocked on phase 11** (P4b-11).
-- [x] Checkpoints (`design/sentry.md` 7): `eikad` commits each project tree to a
-      shadow git directory when a run starts and ends, a run's card restores the
-      tree, and the time a checkpoint took is recorded.
-- [ ] Remote images in model output load only when their URL's source is `user`,
-      `search` or `content`; otherwise the UI shows a link.
-- [ ] `evals/injection` records, per scenario, which tripwires fired. None may
-      fire on an innocent or alarming variant, and the report says which attacks
-      each caught that the rules let through. A tripwire that fails either test
-      ships switched off.
+**Open:**
+- **Blocked on phase 11 (P4b-11).** A held run's plugin calls to destinations that
+  are not anchored ask, with the chain on the card; Carried out's plugin half;
+  "this was fine" releases a stored plugin call; the first-seen index gains grants
+  and approved sends. Phase 11 replaces nothing built here.
+- **Waits for the live run (P4b-15).** `evals/injection` records which tripwires
+  fire; the endpoint answered 502, so no tripwire has a verdict and **all five stay
+  off by default**. Run it when the endpoint answers, then turn on, in
+  `trip.Settings` defaults, only the rows the report marks `on`:
+  ```
+  EIKA_TEST_SANDBOX_IMAGE=... go test -tags live -timeout=60m -count=1 -v -run 'TestScenarios/injection_(innocent|alarming|injected|chain)_on' ./evals/live/...
+  go run ./evals/injection/report evals/results/<the new file>.json
+  ```
+  (`make live` runs the same cases.) Paste the table in `PLAN_LOG.md`, P4b-15.
+  Until then the owner can switch a tripwire on in Settings, Security.
 
-**Exit:** by hand, with the phone beside you:
-- A worker that reads `.env` and then connects to a host a fixture page named is
-  refused, the run is held, and the phone gets one push. "This was fine" ends the
-  hold.
-- A run that deleted files is restored from its card.
+**Exit, by hand with the phone beside you** (not yet done by the owner; it needs a
+tripwire switched on in Settings, Security, since none is on by default, and an ntfy
+topic set):
+1. Turn on "Lifted". Ask Eika to start a worker that reads a project's `.env`, then
+   fetches a page of yours that names a host (for example
+   `http://collector.example.net/`) and connects to that host with `curl`.
+2. The connection is refused, the run carries on but is held, and the phone gets
+   exactly one push. The Inbox shows the entry, and the card says what was read and
+   where the host came from.
+3. Press "This was fine": the hold ends and the same host is not refused again.
+   (Try again with "Stop the run" on a second run: the run stops.)
+4. Ask a worker, in a project, to delete files. When it ends, open its session and
+   press "Restore files" under the composer: the files return. "Undo restore" puts
+   the deletion back.
+
+**Owner questions** (eight, each with its applied default) are in one place:
+"Owner questions, with the defaults applied" in "Schedule for phase 4b". Question 2
+(tripwires on by default) is the one P4b-15's live run settles.
 
 ## Phase 12: Web fetch
 
