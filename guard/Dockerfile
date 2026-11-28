@@ -25,6 +25,7 @@ RUN python -m unittest -v test_guard
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 USER nobody
 EXPOSE 9940
-HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=12 \
+# Checked often only while it starts: each check runs a Python interpreter.
+HEALTHCHECK --interval=60s --timeout=3s --start-period=60s --start-interval=3s --retries=3 \
   CMD ["python", "-I", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9940/health', timeout=2)"]
 CMD ["python", "-I", "guard.py", "--model", "/model", "--host", "0.0.0.0", "--port", "9940"]

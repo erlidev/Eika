@@ -3230,3 +3230,28 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   the public-address client, and, like the fetch client, it dials the hosts of
   `fetch_fixture_hosts` on private addresses. A deployment sets none; `make smoke`
   sets `model`, which is how it records the one push of a held run.
+
+## Server operations latency
+
+- **One lock per computer, not one for the server.** `startMu` held through a
+  cold start (up to a minute) blocked every other computer's run start. The
+  invariant it kept, that an idle stop which saw no run finishes before a run
+  claims the computer, only concerns one computer, so `computerLocks` keys the
+  lock by id. Lock order: a computer's lock, then `homeMu`.
+- **Settings are cached in the store.** Every write goes through
+  `Store.SetSettings`, which drops the cached table, so a cache there cannot go
+  stale; a cache in the server would need every writer, tests included, to call
+  it. `Setting` and `Settings` read the same copy. Rejected: a time-to-live,
+  which would let a write be missed for its length.
+- **Idle compaction remembers a check that found nothing.** The check builds a
+  run and tokenizes the conversation. It repeats only when the home head entry
+  or the fill setting changes; a change of model waits for the next entry.
+- **The helper computers are stopped when idle and started on use.** They are
+  leased per operation, not held for the process. Startup still starts them once:
+  the memory writer and the skill installer are published only after their
+  reconciliation, which needs the files. Rejected: reconciling on first use,
+  which leaves the memory and skills routes answering 503 until something asks.
+- **Sandboxes default to 2 CPUs and 4 GiB.** Held to the host's capacity. A
+  home row that records no limit keeps none; saving 0 still means no limit.
+- **Healthchecks poll fast only at startup** (`start_interval`), then once a
+  minute, and `searxng` is pinned to a dated tag since its releases are daily.

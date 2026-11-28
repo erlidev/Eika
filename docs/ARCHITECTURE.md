@@ -431,7 +431,9 @@ The server checks for idle home compaction once a minute. It starts at
 `compact_idle_minutes` (default 30), and the home context exceeds
 `compact_idle_fill` (default 60%). Important work can cancel the idle
 compaction; a failed or cancelled compaction leaves the stored context intact.
-Threshold and overflow compaction remain in place.
+A check that finds nothing to compact is not repeated until the home session's
+head entry or `compact_idle_fill` changes. Threshold and overflow compaction
+remain in place.
 
 ### History recall
 
@@ -610,7 +612,8 @@ POST /api/sessions/{id}/messages          GET /api/events
   `search_order`, `search_limits`, `setup_complete`,
   `compaction`) are
   validated on write and fall back to defaults on read. Renaming a model
-  rewrites the settings that name it.
+  rewrites the settings that name it. The store holds the settings table in
+  memory and drops it on every write, so reads cost no query.
 - **Compaction** (`compaction.go`): each run gets `agent.CompactionSettings`
   from the `compaction` setting, with `FallbackEffort` the lowest effort the
   model offers. `POST /api/sessions/{id}/compact` starts a run whose job is
@@ -761,6 +764,18 @@ its stdio MCP servers) that has not had a run in it for
 `computer_idle_minutes` (default 15, 0 for never). Last use is in memory:
 a run's end, a start, or a sweep that sees a run going; after a restart a
 running computer gets the whole timeout again.
+
+Each computer has its own lock (`computerLocks`, `server/computers.go`). It
+orders a run's claim on the computer against the sweep's check-then-stop, a
+project read's borrow, a start, and a sandbox change, so a cold start of one
+computer delays only the runs that need it. `runs.launch` starts the computer,
+builds the provider and loads the session together, and takes their errors in
+the order the steps used to run.
+
+The memory computer and the skills installer are swept too (`server/helpers.go`):
+each memory or skills operation holds a lease on its helper, starting it when
+stopped, and the sweep stops a helper that holds no lease for the same timeout.
+Startup still starts both once, to reconcile the memory index and the skill rows.
 
 `List` finds containers by label and `Inspect` recovers tokens from the
 container's environment. `Reconcile` updates recorded states at startup and
