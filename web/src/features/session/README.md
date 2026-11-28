@@ -21,7 +21,8 @@ one that holds client state of its own.
 - `useSessionStream.ts` opens the session topic before it reads the newest
   50 entries. It reads older pages on request. After a turn, a dropped event,
   or a reconnect, it reads back to a known entry and merges by entry ID.
-- `transcript.ts` folds live events and stored entries into renderable rows.
+- `transcript.ts` is the transcript's state and its shapes. `liveEvents.ts` folds
+  run events into it and `entries.ts` folds stored entries into it, as rows.
   A result without its call stays hidden until the call's page is loaded.
   Live rows stay visible until catch-up replaces the completed turn.
 - `cutOffText` in `transcript.ts` turns a `length` or `content_filter` stop
@@ -51,7 +52,8 @@ one that holds client state of its own.
   on in `preferences.ts`.
 - `escape.ts` decides whether an `Esc` belongs to the run or to the dialog,
   select, or text field on top of it.
-- `store.ts` is a thin Zustand shell around that reducer. It owns which
+- `store.ts` is a thin Zustand shell around that reducer. It folds streamed
+  text in once per animation frame and every other event at once. It owns which
   session is open, which model its next run uses, and the composer's
   draft and its images, which are here because rewinding a message puts both
   back in the box and the two components are not each other's parents. `open` parks the draft, images and model of the session it leaves and restores

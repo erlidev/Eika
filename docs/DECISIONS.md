@@ -1910,9 +1910,30 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
 
 - The shell uses a page list and routes, with Chat bound to home. Unknown
   tools render as JSON.
-- **The transcript is a pure reducer** (`transcript.ts`) keyed by `run_id`
+- **The transcript is a pure reducer** (`liveEvents.ts` and `entries.ts`, over
+  the state in `transcript.ts`) keyed by `run_id`
   for live turns and `entry_id` for stored entries, so content arriving twice
   draws once and a scripted event list is the whole test.
+- **Streamed text is applied once per animation frame.** `store.ts` holds
+  `message.delta`, `reasoning.delta` and `tool.output` events and folds the
+  run of them in with one state change, so a fast model costs one render per
+  frame, not one per token. Any other event or action folds the held deltas in
+  first, which keeps the delivered order; a timer covers a hidden tab, where
+  frames stop.
+- **Transcript code is highlighted only when its fence names a language, and
+  a streaming answer parses only its open tail.** Guessing a language tries
+  every grammar, which cost tens of milliseconds per token; an unlabelled
+  block is plain, as it is in the composer. While an answer streams,
+  `Markdown` splits it at blank lines (`lib/markdownBlocks.ts`) and renders
+  each settled block once; the finished answer renders whole, so it looks as
+  it would have without the split.
+- **The main bundle holds Chat and the shell, and nothing else is loaded
+  before it is needed.** Every other page, the settings dialog, the setup and
+  the MCP callback are lazy chunks, and so is the syntax highlighter
+  (`lib/highlighting.ts`): its grammars were a fifth of the app's script and
+  most visits show no code with a named language. Code is plain until the
+  chunk arrives, which is a moment on the first such block of a visit. The
+  main bundle went from 1213 kB (361 kB gzipped) to 618 kB (187 kB).
 - **No polling**: TanStack Query invalidated by events;
   `refetchOnWindowFocus` off.
 - One WebSocket per page with reference-counted topics.

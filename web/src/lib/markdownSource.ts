@@ -1,4 +1,4 @@
-import { common, createLowlight } from "lowlight";
+import { highlighting } from "@/lib/highlighting";
 
 /**
  * What a run of markdown source is, for a box that shows the source as it is
@@ -43,13 +43,6 @@ const emphasis = /(\*|_)(?=[^\s*_])(.+?)(?<=[^\s*_])\1(?![*_])/y;
 const url = /https?:\/\/[^\s<>]*[^\s<>.,:;"')\]]/y;
 
 const wordChar = /\w/;
-
-/**
- * lowlight holds the grammars the transcript highlights with. A block is
- * highlighted only when its fence names a language: guessing one tries every
- * grammar, which costs tens of milliseconds a keystroke.
- */
-const lowlight = createLowlight(common);
 
 function span(text: string, kinds: SourceKind[], token?: string): SourceSpan {
   return token === undefined ? { text, kinds } : { text, kinds, token };
@@ -176,7 +169,11 @@ function tokens(node: HighlightNode, classes: string[]): SourceSpan[] {
  */
 function block(content: string, info: string): SourceSpan[] {
   const language = info.trim().split(/\s/)[0] ?? "";
-  if (language === "" || !lowlight.registered(language)) return [span(content, ["block"])];
+  // Until the highlighter has loaded a block is plain, which is how it reads
+  // without a language. A block is highlighted only when its fence names one:
+  // guessing tries every grammar, which costs tens of milliseconds a keystroke.
+  const lowlight = highlighting()?.lowlight;
+  if (language === "" || !lowlight?.registered(language)) return [span(content, ["block"])];
   return tokens(lowlight.highlight(language, content), []);
 }
 

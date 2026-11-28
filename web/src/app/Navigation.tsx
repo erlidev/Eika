@@ -15,7 +15,7 @@ import { HaltSlot } from "@/app/HaltSlot";
 import { pageAt, pages } from "@/app/pages";
 import type { Page } from "@/app/pages";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { useInboxCount } from "@/features/inbox";
+import { useInboxCount } from "@/features/inbox/queries";
 import { useSettingsDialog } from "@/features/settings";
 import { cn } from "@/lib/utils";
 
