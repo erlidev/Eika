@@ -209,7 +209,10 @@ func (s *Server) handleAcceptMemory(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, invalidf("%v", err))
 		return
 	}
-	if err := s.checkAcceptable(r.Context(), name, edit); err != nil {
+	// The user has read the text and chosen to promote it, so the score cannot
+	// change the answer: only a credential, or a required screen that is
+	// down, stops it.
+	if _, err := s.checkUserMemory(r.Context(), sentry.MemoryCandidate{Name: name, Description: edit.Description, Body: edit.Body, CredentialsOnly: true}); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -219,31 +222,6 @@ func (s *Server) handleAcceptMemory(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditMemory(r.Context(), name, "accept", map[string]any{"edited": edit.Description != cur.Description || edit.Body != cur.Body || edit.Type != cur.Type || edit.Expires != cur.Expires})
 	s.answerMemory(w, r, mw, name)
-}
-
-// checkAcceptable runs Sentry's memory check on the text about to become
-// active. Only a credential (deny) or an unavailable required screen stops it.
-func (s *Server) checkAcceptable(ctx context.Context, name string, edit memory.Edit) error {
-	checker, ok := s.gate.(sentry.MemoryChecker)
-	if !ok {
-		return errMemoryBusy("memory cannot be saved right now")
-	}
-	v, err := checker.CheckMemory(ctx, sentry.MemoryCandidate{Name: name, Description: edit.Description, Body: edit.Body})
-	if err != nil {
-		return errMemoryBusy("memory cannot be saved right now")
-	}
-	switch v.Decision {
-	case sentry.MemoryActive, sentry.MemoryPending:
-		return nil
-	case sentry.MemoryDeny:
-		reason := v.Reason
-		if reason == "" {
-			reason = "this memory cannot be saved"
-		}
-		return invalidf("%s", reason)
-	default:
-		return errMemoryBusy("memory cannot be saved right now: screening is required and unavailable")
-	}
 }
 
 // handleRejectMemory archives a pending memory.
