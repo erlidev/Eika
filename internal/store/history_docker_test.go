@@ -175,3 +175,16 @@ func TestHistoryBrowseAndTurns(t *testing.T) {
 		t.Fatalf("entry = %+v, %v", entry, err)
 	}
 }
+
+func TestToolCallNames(t *testing.T) {
+	st, _ := upgradeFrom(t, "0016_report_notice_id",
+		`INSERT INTO sessions (id, title) VALUES ('s', 'child')`,
+		`INSERT INTO session_entries (id, session_id, seq, kind, payload) VALUES
+   ('a1','s',1,'assistant','{"tool_calls":[{"id":"c1","name":"web_fetch","arguments":"{}"},{"id":"dup","name":"web_fetch","arguments":"{}"}]}'),
+   ('a2','s',3,'assistant','{"content":"no calls"}'),
+   ('a3','s',5,'assistant','{"tool_calls":[{"id":"dup","name":"bash","arguments":"{}"}]}')`)
+	got, err := st.ToolCallNames(t.Context(), "s", []string{"c1", "dup", "missing"})
+	if err != nil || len(got) != 1 || got["c1"] != "web_fetch" {
+		t.Fatalf("names = %v, %v; want only c1 (an id two tools used and an unknown one are left out)", got, err)
+	}
+}
