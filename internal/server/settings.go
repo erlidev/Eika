@@ -230,7 +230,7 @@ func (s *Server) writeSettings(w http.ResponseWriter, r *http.Request, status in
 			out[row.Key] = row.Value
 		}
 	}
-	sandbox := builtinSandboxDefaults()
+	sandbox := s.builtinSandbox(r.Context())
 	defaults := settingsDefaults{
 		SandboxImage:          s.cfg.SandboxImage,
 		ScreenThreshold:       s.cfg.ScreenThreshold,

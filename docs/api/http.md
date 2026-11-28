@@ -1007,7 +1007,7 @@ stores them.
 | `wakeups_max` | number | 20. |
 | `maintenance_idle_seconds`, `aging_seconds` | number | 120 and 300. |
 | `preempt_running` | boolean | `false`. |
-| `sandbox_limits` | object | No CPU or memory limit, and 4096 processes. |
+| `sandbox_limits` | object | 2 CPUs, 4096 MiB of memory (each held to what the Docker host has), and 4096 processes. A home computer made before these defaults keeps the limits it was made with. |
 | `sandbox_egress` | object | `public`, with the suggested allowlist: `github.com`, `*.github.com`, `*.githubusercontent.com`, `gitlab.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org`, `crates.io`, `*.crates.io`. |
 | `search_order` | array of strings | Every web provider in its default order: `searxng`, `exa`, `tavily`, `brave`, `marginalia`. |
 | `search_limits` | object | Every quota bucket's default, as `search_limits` takes it: Exa 900 a month, Tavily 1000, Brave 2000, Marginalia 100 a day, SearXNG and GitHub unlimited. |

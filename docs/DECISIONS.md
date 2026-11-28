@@ -330,7 +330,9 @@ labelled session's `web_fetch` and `bash`. Design: `design/sentry.md`.
   publishes eikad on loopback for `make dev`.
 - **The sandbox config is a row** (`computers.sandbox`): desired state,
   applied at create, when the Computer settings are saved (to `home`'s row),
-  and on every start, so partial applies converge. Default: 4096 processes, nothing else.
+  and on every start, so partial applies converge. Default: 2 CPUs, 4 GiB of memory (both held to the
+  host's capacity) and 4096 processes; a computer whose row records no CPU or
+  memory limit keeps running without one, and the user can save 0 for no limit.
 - **Limits change live** with `ContainerUpdate`: recreating would reset
   everything outside the volume at `/home/eika`. Docker cannot lift a CPU or memory limit,
   so "no limit" on an existing container means the whole host. Swap equals
