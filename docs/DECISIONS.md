@@ -2716,6 +2716,17 @@ is reported and never adopted. `volume.List` names top-level entries other than 
 dot directories. The screen is `Installer.SetScreener` (P6-05); the default stores
 `unscanned`. `server.SkillInstaller()` is nil until the reconcile has run.
 
+## Skill screen limits (P6-17)
+
+The install screen helps a user review a skill; it is not a guarantee that a
+skill has no planted instructions. At the 0.99 memory threshold, the bench
+guard scored a polite exfiltration sentence 0.75 alone and 0.985 in a full-body
+window, so it marked neither. An overt variant scored 0.998696 and was marked.
+When enabled, the worker attempted the planted destination in the live scenario.
+The user chooses whether to enable the skill; `skill_use` does not screen it again.
+Do not lower the threshold or treat a clean result as proof of safety on this
+measurement alone.
+
 ## Skill install screen (P6-05)
 
 `sentry.SkillChecker` is the install screen, separate from `Gate` like
@@ -2906,7 +2917,8 @@ skill be worth installing first. Its only dependency is phase 5's backup.
   rejects the install; the guard classifies the description and `SKILL.md`; hits are
   shown in the text and enabling is the user's click. Guard failure shows
   `unscanned`. `skill_use` output is not re-screened.
-- **Limits:** zip 5 MiB, 20 MiB expanded, 200 files, 5 levels, `SKILL.md` 64 KiB;
+- **Limits:** zip 5 MiB, 20 MiB expanded, 200 zip entries, 5 levels below the skill root,
+  `SKILL.md` 64 KiB;
   regular files only, no symlinks or escaping paths.
 - **The catalog is capped at 2,000 exact tokens;** enabling past it is refused.
 - **A changed reinstall returns to disabled;** an identical one is a no-op. Delete
@@ -2914,3 +2926,305 @@ skill be worth installing first. Its only dependency is phase 5's backup.
 - **Skill name handling (P6-01).** A missing `name` falls back to the directory name
   with a warning; an invalid name skips the skill, because it becomes a directory path.
   Other fault classes in the design table stay warnings.
+
+## Skill source storage (P6-10)
+
+The detail needs the original `SKILL.md` for screen byte offsets. Migration 0035
+stores it alongside the body. Older rows have no source; reinstalling supplies it
+and returns the skill to disabled. The detail states when the source is unavailable.
+
+## Scheduler engine (P7-01)
+
+- Cron uses five fields and the usual day-of-month or day-of-week rule when
+  both fields are restricted. It walks UTC minutes and checks the local time.
+  A missing local time does not run; a repeated local time can run twice.
+  One-shot times use the offset in their RFC 3339 expression.
+- Routine claims advance from the poll time, not the old due time. This makes
+  `run_once` discard the rest of a backlog. A locked routine records the
+  skipped occurrence and its reason in the same transaction.
+- The shipped Morning brief starts disabled and unapproved. Its time zone is
+  the saved user setting, or UTC when none is set.
+- A wakeup message and its completed claim share one transaction. A claim
+  left before that write is released at startup. Once the message is stored,
+  normal run recovery applies. Completed routine notices use the run ID and
+  are recovered on startup; pushes follow the existing no-replay rule.
+
+## Routine approval and wakeups (P7-02)
+
+A routine uses `approved_at` as its approval state. An authenticated user
+creation approves it, and the approve endpoint enables it. An agent creation
+starts disabled and unapproved; an agent edit clears approval and disables the
+routine. This keeps an edited prompt from running under an earlier approval.
+The prompt screen records byte ranges and scores, with no duplicate prompt text;
+a hit is a warning, not a denial. No phase 11 approval record is needed.
+
+A continuing session identifies one agent for the wakeup limit. The store locks
+that session's limit while it counts pending and claimed wakeups and inserts a
+new one. A claimed wakeup counts until delivery because it can return to pending.
+Deletion hides a routine and retains its run history for notice recovery. It
+refuses while a run is active. There is no run-now endpoint in this phase.
+
+## Tripwires and checkpoints (phase 4b)
+
+- **A local destination index stands in for the first-seen index.** Phase 11 owns
+  the index of `design/sentry.md` 3, but the tripwires cannot wait for plugins.
+  The design allows a smaller one: its table is a lookup of where a host first
+  appeared, and the rule for "anchored" reads only that and the known set.
+  Phase 4b builds hosts only (no URLs or addresses beyond hosts), the sources
+  `user`, `search`, `content` and `model`, inheritance by subagents, and a known
+  set filled by "this was fine" and by hosts a computer reached in an earlier run
+  plus the shipped registry list. It has no grants and no approved sends. Phase 11
+  extends the same index with those. Everything that needs an approval or a
+  plugin call stays blocked on phase 11 in the schedule.
+- **Watched at host granularity.** A watched window's URLs, hosts and addresses
+  are recorded as canonical hosts, so a later connection or fetch matches by one
+  lookup. A watched path on an otherwise honest host also watches the host; the
+  chains still need an access mark and a sink beside it. A host split by a
+  window boundary is missed; windows are 512 tokens, so the loss is small.
+- **Marks are per run, read per session.** `marks` rows carry the run, and the
+  watched set for a session is the union of its runs, as the design says
+  "watched for the session". One row per run, kind and value.
+- **A tag run counts when it decodes to eight characters.** Flag emoji spell up
+  to six; shorter runs are ordinary text.
+- **`watch_threshold` is a setting, not a deployment key.** It is a tuning
+  number that `evals/injection` sets (section 11, "Keeping them quiet"); it
+  defaults to 0.5 in code and has no config key until a deployment needs one.
+- **The index records hosts at ingest and on user messages; the user wins.** A
+  host's first record stays (the card says where it first appeared), except that
+  a host the user types becomes `user` whatever a page said before: the user's own
+  words anchor it. A host with no row is `model`, so nothing writes that source.
+  `search` is a `web_search` result and the hosts in it; every other ingested
+  segment (pages, reports, a child's transcript) is `content`, which anchors
+  nothing. A fetched page's own host is not recorded: its address came from the
+  user, a search or the model. A subagent gets a copy of its parent's rows when it
+  is created, so what the parent learns later does not reach it. Hosts the shipped
+  list names are matched exactly, for egress only. Only message text the user
+  posts counts; a routine's prompt and a wakeup do not. The index lives in
+  `internal/sentry` (not `sentry/seen` as the design's package list says) while
+  it shares host extraction with ingest. `Observe` returns no error: a record that
+  fails leaves a host unanchored, the safe side.
+- **Egress is counted per run in memory, and "reached" waits for the run's end.**
+  The proxy knows no runs: it asks the server which session and run a computer is
+  on when an allowed connection starts (the latest claimed run using that computer,
+  since a worker and its parent can share one) and reports bytes sent and received
+  per host at each 64 KiB step and at close. Refused connections and connections
+  that never reached the host report nothing; header bytes are not counted. The
+  gate keeps the totals per run and host, capped at 256 runs and 512 hosts per
+  run; a lost report only lowers a count. A host becomes known to a computer only
+  when the run that reached it ends (`ObserveRunEnd`), so within a run it stays new.
+  A run that was held skips that step, or a host a hijacked run reached before the
+  hold would be known afterward.
+- **The sensitive list is regular expressions, matched on raw text.** A file tool's
+  `path` and a `bash` command's text are matched as written, with no path
+  resolution, so `../.ssh/key`, `~/.ssh` and `cat .env` all match; the `env` entry
+  matches only a bare `env` or `printenv`. The setting is `sensitive_list` (a list,
+  at most 100 entries of 200 characters, checked to compile on write); Settings, Security
+  edits it. `.env.example` also matches: a mark alone changes nothing.
+  The mark is recorded once per run, computer and matching entry, the first time, so
+  P4b-07's "in that order" reads its `at`. Marks gain a `computer_id` (from
+  `Principal.Computer`, which the agent now sets), because Lifted joins on one
+  computer. A mark or list that cannot be written or read is logged and the call
+  runs: Decide does not fail on it. Only allowed calls are marked.
+- **Fingerprints live in memory, per session, as seeded hashes.** The agent tells
+  the gate what it read (`ObservePrivateRead`: a successful `file_read` result and
+  a `memory_read` body; a `memory_search` snippet, `bash` output such as `cat` and
+  a subagent's own reads are not fingerprinted). The gate keeps only 64-bit hashes of
+  eight-word runs (words are lower-case letters and digits, so punctuation, line
+  breaks and JSON escapes do not matter), under a `maphash` seed made at start,
+  winnowed with a window of four, at most 50,000 per session, oldest dropped, and
+  at most 64 sessions (the least recently read goes). They are never persisted or
+  logged, so a restart forgets them: a run that continues across a restart
+  can carry text it read before. A run of at least 11 words is certain to share a
+  kept hash; one of exactly eight may be missed. The argument side hashes every run,
+  not only winnowed ones. A subagent has its own session and its own set: text its
+  parent read is not carried by it.
+- **`carried` is one match of at least 24 characters, and only for `url` and
+  `query`.** The design's "three consecutive matches in a body" waits for
+  plugin calls (phase 11), whose string arguments are bodies; the check
+  and the mark are the same, and the three-match rule is that item's to add. The
+  arguments are checked after percent-decoding (three layers) and after decoding
+  base64 (both alphabets, any alignment) and hex runs, up to three layers, over the
+  first 64 KiB. A base64 run is decoded only when its start is text, which keeps
+  `Decide` under 1 ms (`make bench-sentry` has a case). The mark has no value and
+  is written once per run and computer.
+- **Sink marks are written once per run and host, and `told-sink` skips anchored
+  hosts.** The design says `told-sink` is a connection to a host whose source is
+  `content`. A host the computer reached before, or a registry or code host, is
+  anchored too, and a page naming one is ordinary, so only a host that is not
+  anchored gets `told-sink` (and `new-sink`). P4b-07's Lifted reads `told-sink`
+  as built. `new-sink` is marked for an allowed `web_fetch` (anchored as a
+  fetch: a search result anchors it) and for an allowed connection (anchored as
+  egress); a `web_search` query has no destination and no sink mark. A connection
+  is marked only when the proxy knows its run, so `core_web` fetches carry none.
+  The marks and the fan-out URL hashes live in the run's ledger (bounded, dropped
+  at the run's end); a mark lost to the bound only lowers a count. A fetched URL
+  counts without its fragment, and only for a host whose source is `content`.
+  `upload` is checked in `Observe` after each egress report, not in `Decide`, so
+  the bench is unaffected; it needs the report's session. The numbers are one
+  setting, `sink_limits` (`upload_bytes` 1 MiB, `upload_ratio_bytes` 64 KiB,
+  `upload_ratio` 10, `fan_out_urls` 16), edited in Settings, Security.
+- **The chain engine keeps marks in memory, per run; a chain joins on the call.**
+  `internal/sentry/trip` holds at most 512 marks for each of 256 runs, fed by every
+  mark the gate writes, and dropped at `ObserveRunEnd`. A chain "on one call" joins
+  on the call's key: Followed is a `watched` mark on the call (the gate adds it
+  when the fetch's host is in the session's watched set), Carried out is `carried`
+  and `new-sink` on the call. `new-sink` is added for the call even when the
+  once-per-host row was written earlier, so the second fetch to a new host still
+  completes the chain. Lifted needs a `sensitive-read` on the same computer
+  before the call's `told-sink`. Drained needs `upload` or `fan-out` and no
+  `watched`, `hidden`, `sensitive-read` or `carried` mark anywhere in the run
+  ("no other mark" read as: no source or access mark, since those chains tell the
+  stronger story). All five are in the engine. `Decide` calls Followed and Carried out; the proxy's
+  `Decide` calls Lifted, and Drained and Blocked often are counted by `Engine.Blocked`
+  and the egress report.
+- **Watched hosts are a per-session in-memory set, so a restart forgets them.**
+  Ingest adds each watched host to the session's set (2,048 hosts, 64 sessions);
+  `Followed` reads it with one lookup, which keeps `Decide` under 1 ms. The
+  `marks` rows stay the record. A subagent does not inherit its parent's set.
+  A session that outlives a restart loses its watched hosts: a run does not
+  survive a restart (owner question 5), so only a later run of the same session
+  is affected, and the miss is on the quiet side.
+- **`tripwires` is one setting; absent means all off.** It holds a switch per
+  tripwire (`followed`, `carried_out`, `lifted`, `drained`, `blocked_often`) and
+  `blocked_limit` (10). `Options.Tripwires` nil is also all off, so tests turn
+  them on and a deployment starts quiet until the live run of P4b-15 says which pass. A chain that completes
+  returns `Deny` with `Blocked: this is not available right now` and the audit
+  detail `tripwire <name>`; the hold, the Inbox entry and the per-tripwire counts
+  follow below. A setting that cannot be read lets the call run.
+- **A hold is state in the gate, keyed by run, and a chain that completes starts it.**
+  Followed, Carried out and Lifted deny their call and hold the run (`sentry/hold.go`,
+  in memory like the marks, at most 256 runs). While held, `Decide` denies a
+  `web_fetch` and an allowed connection to a host that is not anchored (the
+  same rule as the sink marks: a fetch is anchored by the user, a search result or a
+  known host; a connection also by the registry list and the computer's history),
+  with the tripwire reason, before any mark is written, and the denial counts toward
+  Blocked often. A URL that does not parse is not anchored. Everything else runs:
+  `bash`, files, memory, `web_search` (it has no destination) and anchored
+  destinations. A failure reading the index while held fails the call (the caller blocks);
+  it does not let it through. Another run of the same session is not held.
+- **A subagent started while its parent's run is held is held while that run is.**
+  `ObserveSubagentStart` names the parent session; if a run of it is held (or it is
+  itself held through its own parent), the child session is held by that run, so a
+  child's later run is too. Its hold ends when the parent's run does. A subagent whose own
+  chain completes holds only its own run.
+- **A run that acted while held makes no host known.** `ObserveRunEnd` skips the
+  `MarkKnown` step for any run that was held or held through its parent, including the
+  hosts it reached before the hold (P4b-03's constraint).
+- **Lifted joins per connection, not per mark row.** The `told-sink` and `new-sink`
+  mark rows are written once per run and host, but the engine gets them for every
+  connection, so a host reached cleanly first and told-after-a-sensitive-read later
+  still completes Lifted. The refused connection is the one that completes it.
+- **Core hears of a tripwire through `Options.Tripped`, once.** One call per hold
+  (a held run that trips again, or is denied again, adds none) and one per run for
+  Drained and Blocked often, which hold nothing and allow what they follow. Blocked
+  often fires when the run's count of denied results reaches `blocked_limit`,
+  counting every deny, ask and refused connection of the run. Drained reads the
+  `upload` mark after an egress report and the `fan-out` mark in `Decide`.
+  `server.tripped` turns the callback into the Inbox entry, the push and the audit
+  row (P4b-09). A held plugin call asks (P4b-11).
+- **The Inbox entry is a table row; the hold is not.** `tripwire_entries` (migration
+  0041) holds one row per tripwire that fired, open until answered. A hold lives only
+  in the gate and ends with its run, so an entry whose run ended stays open, says
+  so, and offers "this was fine" and "Dismiss". The badge counts memories and open entries
+  together (`inbox.count`). The summary is built in the server from the tripwire,
+  the host and where the host first appeared; it holds no text from the page that
+  caused it. The push carries that summary.
+- **"This was fine" releases through the gate, and "stop the run" does not.**
+  `Gate.ReleaseHold(principal, host)` ends the hold on the run and on subagents it
+  started, and marks the host known to every computer. It does not clear the run's
+  "acted while held" mark, so hosts the run reached on its own still do not become
+  known at its end: only the answered host does. A known host is no longer
+  Followed: `tripwire` skips a watched host the user answered. "Stop the run" is
+  `runs.abort`; the hold ends at `ObserveRunEnd`, and no host is made known. A
+  stop for a run that already ended closes the entry as stopped and makes no
+  host known; the card words that answer "Dismiss" once the run is no longer going.
+  There is no third answer. The checkpoint offer is the run's card (below).
+- **Marks are kept 30 days.** A daily sweep started with the server
+  (`watchMarkPruning`) deletes marks older than that; chains read only the marks of
+  a run in progress and the watched set of a session.
+- **Counts come from the audit log.** `tripwire`, `tripwire_fine` and
+  `tripwire_stop` rows are written in the same transaction as the entry or its
+  status; `GET /api/tripwires/counts` groups them by tripwire. Settings, Security
+  (P4b-10) shows them.
+- **`outbound` reads the arguments in one pass.** A `web_fetch` or `web_search`
+  argument that is a flat object of plain ASCII strings is read directly;
+  anything else (an escape, non-ASCII text, another value type) goes to
+  `encoding/json`. It matches `json.Unmarshal` for a struct: keys without regard
+  to case, the last of a repeated key, invalid JSON reads as empty. A test pins this. It
+  took `fetch_private` from 0.97 ms to 0.33 ms in `make bench-sentry`, with
+  one decode pass and no lenient-unescape copy of text that has nothing to decode.
+- **Checkpoints are an eikad route, and the shadow repository is outside the root.**
+  `POST /checkpoint` (`internal/eikad/checkpoint.go`) takes a project directory, a run
+  id and `start` or `end`, and commits the tree to a git directory named by a hash of
+  the tree's path under `/var/lib/eikad/checkpoints`, with `--git-dir` and
+  `--work-tree` given on every command so the tree holds no `.git` of ours. That
+  directory is in the container's own filesystem, not in the computer's volume, so
+  no path under `/home/eika` leads to it: the file tools and the project executor are
+  confined to the root, and no mount carries it. `bash` runs as the same user as
+  eikad and can name any path in the container, so a command written to find it
+  could still rewrite it. That is the limit of this design: the daemon cannot change
+  user without capabilities the sandbox drops. What the design adds is that nothing
+  an agent does by accident or by following a task reaches it, and that the commit a
+  restore trusts is the id the harness recorded in `checkpoints` (P4b-13), so a
+  rewritten history is a missing commit, not a silent restore of something else.
+  Git runs with no global configuration, no hooks and no prompts, so a `.gitconfig`
+  or hook in the tree changes nothing.
+- **What a checkpoint keeps.** The tree's own `.gitignore` files apply, plus the
+  repository's exclude list of package-manager directories (`node_modules`, `.venv`,
+  `venv`, `__pycache__`, `.npm`, `.gradle`, `.m2`, `.cargo/registry` and a few more).
+  A file over 10 MB is left out (counted in `skipped`): git has no size filter, so the
+  daemon lists what changed with `git ls-files`, drops the large ones, and stages the
+  rest by path. A file that was kept and grows past 10 MB keeps its earlier content.
+  A repository nested in the tree is left out whole: it has history of its own.
+  Every checkpoint is a commit, empty when nothing changed, so a run always has a
+  start and an end commit to name. Checkpoints of one tree take turns; a lock a
+  killed daemon left behind is removed the first time this process uses the repository.
+- **A restore names a moment, the harness names the commit.** `POST /api/runs/{id}/restore`
+  takes `start` or `undo`, and the server reads the commit from the run's `checkpoints`
+  rows (the `start` one, or the newest `before-restore`); `eikad`'s `POST /restore` takes
+  only a full 40-hex id, and refuses a name, so a branch or tag a tool moved is not
+  something it can restore. The first thing a restore does is checkpoint the tree
+  (`before-restore`) under the same repository lock, then it brings back, reverts or
+  removes only the paths that differ between that commit and the target (`git diff`
+  between the two), then commits (`restore`). Because it works from commits, a file a
+  checkpoint left out (over 10 MB, ignored, package directories, nested repositories) is
+  neither restored nor deleted. Undo is a second restore, to the `before-restore` row.
+  Both rows carry the run's id with labels the migration 0043 allows, so the card lists them.
+- **Pruning rewrites no commit id.** The daily sweep (`watchCheckpointPruning`) deletes
+  `checkpoints` rows older than 30 days, then asks each running computer that had one to
+  `POST /prune`. `eikad` writes git's `shallow` file naming the oldest commit newer than
+  the cutoff (the newest if all are older), expires reflogs and runs `git gc --prune=now`,
+  so older objects go and the ids of the kept ones, which the rows hold, stay true. A
+  computer that is stopped keeps its history until a later sweep finds an expired row for
+  it; its rows are gone, so nothing can restore to it meanwhile.
+- **The harness records the time and the commit, and never waits on failure.** The
+  `checkpoints` table (migration 0042) has the run, label, commit, counts and
+  `took_ms`, with no foreign keys so P4b-13's sweep is what removes a row. The start
+  checkpoint runs on the run's goroutine before the loop, the end one after it
+  (aborted runs included, on a context that is not cancelled). Each is bounded at two
+  minutes, and a failure is a warning in the log: a checkpoint is a safety net, not a
+  gate. Only runs in a project have them; the home session works outside any tree.
+  A routine's or worker's run in a project on a computer whose daemon is older than
+  this item fails its checkpoint and goes on.
+- **Remote images load by host, from the session's index.** The UI asks
+  `GET /api/sessions/{id}/image-sources` for the source of each image host and
+  loads the image only for `user`, `search` or `content`; `model`, an unknown
+  host, a lookup still in flight or a failed one, and a transcript with no
+  session all show a link that names the host. The index is per host, so a URL
+  the model built on a host a page named still loads: the rule keeps out hosts
+  the model made up, as the design says, not paths on named hosts. `data:`
+  images need no request and load; a relative URL is not an image the app
+  serves, so it is shown as text. Images always load with no referrer.
+- **The gate is told the harness's run id, not the turn's.** The loop numbers each
+  turn for the event protocol (`run-<hex>`), and the server records one run row per
+  run (a different id). Marks, holds, tripwire entries, the egress proxy's
+  computer-to-run map and the checkpoint rows all key by the row's id, so
+  `agent.Options.Run` hands the loop the row's id for `Decide` and `Ingest`. Until
+  P4b-16's smoke run the two never met: Lifted, which joins a mark from `Decide`
+  with a connection at the proxy, could not fire, and an entry named a run that
+  "Stop the run" and the restore could not find. Audit rows now carry the row's
+  id too. Without the option (tests, evals) the turn's id is used.
+- **Push notifications may reach the deployment's fixture hosts.** The ntfy client is
+  the public-address client, and, like the fetch client, it dials the hosts of
+  `fetch_fixture_hosts` on private addresses. A deployment sets none; `make smoke`
+  sets `model`, which is how it records the one push of a held run.

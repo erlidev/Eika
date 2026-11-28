@@ -51,6 +51,17 @@ type searchKeysResponse struct {
 // a type this table names wrongly fails the handler tests, which check every
 // response they get against the contract.
 var routeWire = map[string]wire{
+	"GET /api/routines":                      {status: http.StatusOK, response: routinesResponse{}},
+	"POST /api/routines/preview":             {status: http.StatusOK, request: schedulePreviewRequest{}, response: schedulePreviewResponse{}},
+	"POST /api/routines":                     {status: http.StatusCreated, request: routineRequest{}, response: routineBody{}},
+	"GET /api/routines/{id}":                 {status: http.StatusOK, response: routineBody{}},
+	"PATCH /api/routines/{id}":               {status: http.StatusOK, request: routineRequest{}, response: routineBody{}},
+	"DELETE /api/routines/{id}":              {status: http.StatusNoContent},
+	"POST /api/routines/{id}/approve":        {status: http.StatusOK, response: routineBody{}},
+	"POST /api/routines/{id}/disable":        {status: http.StatusOK, response: routineBody{}},
+	"GET /api/routines/{id}/runs":            {status: http.StatusOK, response: routineRunsResponse{}},
+	"GET /api/wakeups":                       {status: http.StatusOK, response: wakeupsResponse{}},
+	"DELETE /api/wakeups/{id}":               {status: http.StatusNoContent},
 	"POST /api/notifications/test":           {status: http.StatusNoContent},
 	"GET /api/home":                          {status: http.StatusOK, response: sessionResponse{}},
 	"GET /api/instructions":                  {status: http.StatusOK, response: store.GlobalInstructions{}},
@@ -70,6 +81,10 @@ var routeWire = map[string]wire{
 	"GET /api/inbox/memories":                {status: http.StatusOK, response: inboxResponse{}},
 	"POST /api/inbox/memories/{name}/accept": {status: http.StatusOK, request: editMemoryRequest{}, response: memoryBody{}},
 	"POST /api/inbox/memories/{name}/reject": {status: http.StatusOK, request: archiveMemoryRequest{}, response: memoryBody{}},
+	"GET /api/inbox/tripwires":               {status: http.StatusOK, response: tripwireEntriesResponse{}},
+	"POST /api/inbox/tripwires/{id}/fine":    {status: http.StatusOK, response: tripwireEntryBody{}},
+	"POST /api/inbox/tripwires/{id}/stop":    {status: http.StatusOK, response: tripwireEntryBody{}},
+	"GET /api/tripwires/counts":              {status: http.StatusOK, response: tripwireCountsResponse{}},
 	"POST /api/skills":                       {status: http.StatusCreated, response: skillInstallResponse{}},
 	"GET /api/skills":                        {status: http.StatusOK, response: skillsResponse{}},
 	"GET /api/skills/{name}":                 {status: http.StatusOK, response: skillBody{}},
@@ -121,6 +136,7 @@ var routeWire = map[string]wire{
 	"POST /api/sessions/{id}/head":   {status: http.StatusOK, request: setHeadRequest{}, response: sessionBody{}},
 
 	"GET /api/sessions/{id}/context":         {status: http.StatusOK, response: contextResponse{}},
+	"GET /api/sessions/{id}/image-sources":   {status: http.StatusOK, response: imageSourcesResponse{}},
 	"GET /api/sessions/{id}/prediction":      {status: http.StatusOK, response: predictionResponse{}},
 	"GET /api/sessions/{id}/calls":           {status: http.StatusOK, response: callsResponse{}},
 	"GET /api/sessions/{id}/calls/{call_id}": {status: http.StatusOK, response: contextResponse{}},
@@ -130,6 +146,8 @@ var routeWire = map[string]wire{
 	"POST /api/sessions/{id}/compact":  {status: http.StatusAccepted, request: compactRequest{}, response: runBody{}},
 	"POST /api/sessions/{id}/cancel":   {status: http.StatusOK, response: sessionBody{}},
 	"POST /api/runs/{id}/abort":        {status: http.StatusOK, response: runBody{}},
+	"GET /api/runs/{id}/checkpoints":   {status: http.StatusOK, response: runCheckpointsResponse{}},
+	"POST /api/runs/{id}/restore":      {status: http.StatusOK, request: restoreRequest{}, response: restoreResponse{}},
 	"POST /api/questions/{id}/answer":  {status: http.StatusNoContent, request: answerRequest{}},
 	"GET /api/tools":                   {status: http.StatusOK, response: toolsResponse{}},
 
@@ -188,6 +206,7 @@ var eventPayloads = map[string]any{
 	event.TypeBusDropped:      event.BusDropped{},
 	event.TypeMemoryChanged:   event.MemoryChanged{},
 	event.TypeInboxCount:      event.InboxCount{},
+	event.TypeTripwireChanged: event.TripwireChanged{},
 	event.TypeSkillsChanged:   event.SkillsChanged{},
 	event.TypeCompactionStart: event.CompactionStart{},
 	event.TypeCompactionEnd:   event.CompactionEnd{},

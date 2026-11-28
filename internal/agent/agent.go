@@ -76,6 +76,11 @@ type Options struct {
 	// model is never told a gate exists. Nil means no gate, for tests and
 	// evals: the server always sets it.
 	Gate sentry.Gate
+	// Run names the run the loop serves, as the harness records it. The gate
+	// keys a run's marks, holds and entries by it, and so do the egress proxy
+	// and the Inbox: the turn ids of the event protocol are not that id. Nil,
+	// or an empty answer, uses the turn's own id (tests and evals).
+	Run func() string
 	// Executor is what tools act through. A nil executor means the agent has
 	// no computer, as in a chat: tools that need one fail, standalone tools
 	// run with a nil executor, no context files are read, and the system
@@ -513,6 +518,7 @@ func (a *Agent) callTool(ctx context.Context, s *Session, runID string, g *guard
 	if err := a.ingest(ctx, s, runID, c, ran, &result); err != nil {
 		return provider.Message{}, err
 	}
+	a.notePrivate(ctx, s, c, ran, result)
 	if n := g.repeated(c); n >= repeatWarnAt {
 		result.Content += repeatWarning(c.Name, n)
 	}
@@ -542,7 +548,7 @@ func (a *Agent) ingest(ctx context.Context, s *Session, runID string, c provider
 	if a.opts.Gate == nil || !ran || (c.Name != "web_fetch" && c.Name != "web_search") {
 		return nil
 	}
-	src := sentry.Source{Session: s.ID, Run: runID, Key: s.ID + ":" + c.ID}
+	src := sentry.Source{Session: s.ID, Run: a.gateRun(runID), Key: s.ID + ":" + c.ID}
 	var segs []sentry.Segment
 	var at []int // the parts that are untrusted, as indexes into r.Parts
 	switch {
@@ -595,6 +601,29 @@ func (a *Agent) ingest(ctx context.Context, s *Session, runID string, c provider
 	return nil
 }
 
+// notePrivate tells the gate what private text a call read: a file's content
+// or a memory's body. The gate keeps fingerprints of it, never the text.
+func (a *Agent) notePrivate(ctx context.Context, s *Session, c provider.ToolCall, ran bool, r tool.Result) {
+	if a.opts.Gate == nil || !ran || r.IsError {
+		return
+	}
+	text := r.Content
+	switch c.Name {
+	case "file_read":
+	case "memory_read":
+		var m struct {
+			Body string `json:"body"`
+		}
+		if json.Unmarshal([]byte(r.Content), &m) != nil {
+			return
+		}
+		text = m.Body
+	default:
+		return
+	}
+	a.opts.Gate.Observe(ctx, sentry.Observation{Kind: sentry.ObservePrivateRead, Session: s.ID, Text: text})
+}
+
 // dispatch finds the tool and runs it; ran is false when it did not. An
 // unknown tool is the model's mistake, not the harness's, so it comes back as
 // a failed result.
@@ -638,7 +667,7 @@ func (a *Agent) gate(ctx context.Context, s *Session, runID string, c provider.T
 	defer cancel()
 	v, err := a.opts.Gate.Decide(gctx, sentry.Action{
 		Key:       s.ID + ":" + c.ID,
-		Principal: sentry.Principal{Session: s.ID, Run: runID},
+		Principal: sentry.Principal{Session: s.ID, Run: a.gateRun(runID), Computer: s.ComputerID},
 		Kind:      sentry.KindTool,
 		Name:      c.Name,
 		Args:      json.RawMessage(c.Arguments),
@@ -773,6 +802,17 @@ func newCallID() string {
 }
 
 // newRunID returns an identifier for one turn.
+// gateRun is the run id the gate is given for a turn: the harness's run when
+// Options.Run names one, the turn's own id otherwise.
+func (a *Agent) gateRun(turn string) string {
+	if a.opts.Run != nil {
+		if id := a.opts.Run(); id != "" {
+			return id
+		}
+	}
+	return turn
+}
+
 func newRunID() string {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {

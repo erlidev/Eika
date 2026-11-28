@@ -10,13 +10,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"log/slog"
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/erlidev/eika/internal/sentry/trip"
 )
 
-// Gate is what Core calls. Phase 4b adds Observe.
+// Gate is what Core calls.
 type Gate interface {
 	// Decide answers at once. An error means the gate could not answer: the
 	// caller blocks side-effecting tools and lets the rest run.
@@ -34,6 +37,14 @@ type Gate interface {
 	// runs and telling the user are Core's part, not the gate's.
 	Halt(ctx context.Context, reason string) (HaltState, bool, error)
 	Resume(ctx context.Context) (HaltState, bool, error)
+	// Observe records something that needs no decision: a user message, a new
+	// subagent. It never fails the caller.
+	Observe(ctx context.Context, o Observation)
+	// ReleaseHold is the answer "this was fine" to a tripwire: it ends the hold
+	// on p.Run, with that of the subagents it started, and makes host known to
+	// every computer, so the same chain does not fire again. An empty host
+	// makes nothing known. A run that is not held is not an error.
+	ReleaseHold(ctx context.Context, p Principal, host string) error
 }
 
 // Kind says how an Action's Name is read.
@@ -181,6 +192,27 @@ type Options struct {
 	// the gate's own state: Core aborts runs and tells the user. Nil halts the
 	// gate alone.
 	Halter func(ctx context.Context, reason string) error
+	// Marks receives the marks ingest records. Nil records none.
+	Marks MarkLog
+	// WatchThreshold returns the score at or over which a window's
+	// destinations are watched. Nil means DefaultWatchThreshold.
+	WatchThreshold func(context.Context) (float64, error)
+	// Destinations keeps the local destination index. Nil records nothing, and
+	// nothing is anchored.
+	Destinations DestinationLog
+	// SensitiveList returns the entries of the sensitive list (the
+	// `sensitive_list` setting). Nil means DefaultSensitiveList.
+	SensitiveList func(context.Context) ([]string, error)
+	// SinkLimits returns the numbers of the upload and fan-out marks (the
+	// `sink_limits` setting). Nil means DefaultSinkLimits.
+	SinkLimits func(context.Context) (SinkLimits, error)
+	// Tripwires returns the per-tripwire switches and numbers (the `tripwires`
+	// setting). Nil means every tripwire is off.
+	Tripwires func(context.Context) (trip.Settings, error)
+	// Tripped receives each tripwire that fires: once for each hold, and once per
+	// run for those that do not hold. Core turns it into the Inbox entry. Nil
+	// drops it.
+	Tripped func(ctx context.Context, t Tripped)
 	// ScreenSettings returns the current threshold and whether screening is required.
 	ScreenSettings func(context.Context) (float64, bool, error)
 	// MemoryThreshold returns the score at or over which a memory write goes
@@ -200,6 +232,7 @@ func New(o Options) Gate {
 		o.Log = slog.Default()
 	}
 	g := &gate{Options: o}
+	g.private.seed = maphash.MakeSeed()
 	g.load()
 	return g
 }
@@ -209,6 +242,23 @@ type gate struct {
 	halt   haltFlag
 	mu     sync.Mutex
 	health string
+
+	// sensitive caches the compiled sensitive list.
+	sensitive sensitiveMatcher
+	// private holds fingerprints of private text (carried.go).
+	private privateStore
+
+	// egress counts each running run's connections (egress_counts.go).
+	egressMu sync.Mutex
+	egress   map[string]*runEgress
+
+	// trip joins each run's marks into tripwire chains (tripwires.go).
+	trip trip.Engine
+	// holds is the held runs (hold.go).
+	holds holds
+	// watchedHosts is the hosts each session's ingest watched, in memory.
+	watchedMu    sync.Mutex
+	watchedHosts map[string]map[string]struct{}
 }
 
 func (g *gate) Decide(ctx context.Context, a Action) (Verdict, error) {
@@ -240,8 +290,30 @@ func (g *gate) Decide(ctx context.Context, a Action) (Verdict, error) {
 		default:
 			v = Verdict{Decision: Allow}
 		}
+		if v.Decision == Allow {
+			var err error
+			if v, err = g.heldConnection(ctx, a); err != nil {
+				return Verdict{}, fmt.Errorf("sentry: check held connection: %w", err)
+			}
+		}
+		if v.Decision == Allow {
+			v = g.connectionTripwire(ctx, a, g.markConnectionSink(ctx, a))
+		}
 	default:
-		v = g.policy(a)
+		args := outbound(a)
+		v = g.policy(args)
+		if v.Decision == Allow {
+			var err error
+			if v, err = g.heldFetch(ctx, a, args); err != nil {
+				return Verdict{}, fmt.Errorf("sentry: check held fetch: %w", err)
+			}
+		}
+		if v.Decision == Allow {
+			g.markSensitive(ctx, a)
+			carried := g.markCarried(ctx, a, args)
+			sink := g.markFetchSink(ctx, a, args)
+			v = g.tripwire(ctx, a, sink, carried)
+		}
 	}
 	if v.Decision == Allow {
 		return v, nil
@@ -250,6 +322,7 @@ func (g *gate) Decide(ctx context.Context, a Action) (Verdict, error) {
 	if v.Decision == Ask {
 		event = EventAsk
 	}
+	g.blockedOften(ctx, a.Principal, a.Key)
 	err := g.Audit.AppendAudit(ctx, AuditEntry{
 		Event: event, Principal: a.Principal, Key: a.Key, Kind: string(a.Kind),
 		Name: a.Name, Reason: v.Reason, Detail: detail(v),
@@ -261,8 +334,8 @@ func (g *gate) Decide(ctx context.Context, a Action) (Verdict, error) {
 }
 
 // policy is the rule for one action. Later packages add rules here.
-func (g *gate) policy(a Action) Verdict {
-	if kind := neverShare(a); kind != "" {
+func (g *gate) policy(outbound []string) Verdict {
+	if kind := neverShare(outbound); kind != "" {
 		return Verdict{Decision: Deny, Detail: kind, Reason: "this call contains a credential (" + kind +
 			"). Remove it and send the call again without it."}
 	}

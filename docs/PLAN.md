@@ -7,7 +7,8 @@ vocabulary every item below uses.
 Agents work through this plan over many sessions. In phases 2 and 3, take the
 first unchecked package in "Schedule for phases 2 and 3". In phase 4, take the
 first unchecked package in "Schedule for phase 4". In phase 5, take the
-first unchecked package in "Schedule for phase 5", then in "Schedule for phase 6". After them, take the first
+first unchecked package in "Schedule for phase 5". In phase 4b, take the first
+unchecked package in "Schedule for phase 4b" that is not blocked. After it, take the first
 unchecked item in the first open phase, in the order the phases appear in this
 file. Read the design section it cites, do it, tick it, and add an entry to
 `docs/PLAN_LOG.md`. A phase is closed when every item is ticked and its exit check
@@ -20,7 +21,7 @@ This file holds open work only. The log is in `docs/PLAN_LOG.md`, work that was 
 is in `docs/DEFERRED.md` with what brings it back, and a closed phase is reduced
 to a paragraph here. Phases keep their numbers, so older references stay true, but
 they run in the order of this file: skills (phase 6, pulled forward at the owner's
-request) follow memory, then plugins (phase 11) come before the scheduler, and
+request) follow memory. The scheduler is built before plugins (phase 11);
 phase 4b, web fetch and compaction come last.
 
 ## Ground rules
@@ -74,8 +75,6 @@ phase 4b, web fetch and compaction come last.
 - **Phase 5 packages run serially**, in "Schedule for phase 5" order. Each
   package is one branch, sized for one worker turn. Resolve the owner questions
   listed there before the packages that depend on them.
-- **Phase 6 packages run serially**, in "Schedule for phase 6" order, after phase 5
-  closes, with the same rules.
 - **A package builds what its stage needs.** Do not pull work forward from a later
   stage or phase to make a package complete. When a package turns out to need
   more than a few days, split it and put the part the stage's exit does not need
@@ -93,7 +92,7 @@ phase 4b, web fetch and compaction come last.
             4b Tripwires and checkpoints ─ 12 Web fetch ─ 13 Compaction
 ```
 
-Phases 0 and 1 are done. Phases 2, 3 and 4 are closed (phase 3's push and device checks remain with the owner).
+Phases 0 and 1 are done. Phases 2, 3 and 4 are closed (phase 3's push and device checks remain with the owner). Phase 4b is built except P4b-11 (blocked on phase 11) and the tripwire defaults of P4b-15 (waiting for a live run); its exit by hand is with the owner.
 
 Why this order:
 
@@ -591,310 +590,160 @@ provenance, no approval and no pending push were already decided.
    A write already has its tool result. This avoids a background-turn save loop
    and sends no notification for a pending candidate.
 
-## Schedule for phase 6
+## Schedule for phase 4b
 
-Phase 6 was pulled forward on 2026-11-22 at the owner's request (`PLAN_LOG.md`,
-P6-00): it now follows phase 5 and runs before phases 11, 7, 4b, 12 and 13. The
-items under "Phase 6" define the scope; this schedule defines the branch
+The items under "Phase 4b" define the scope. This schedule defines the branch
 boundaries and exit checks, as "Schedule for phase 5" does. Tick a package here
 and under its parent item. Each package is one branch, sized for one worker turn,
 with its few tests and docs. Split it before work if that size is not possible.
 
-Phase 6's one dependency is phase 5's backup and restore (P5-16, P5-17), because
-the skills volume joins them (P6-12). It uses no plugin, approval, scheduler,
-checkpoint, web-fetch or compaction work from phases 11, 7, 4b, 12 or 13:
+Start after P7-05. Run P4b-01 to P4b-17 in order; each depends on the one before
+unless it says otherwise. Items marked **blocked on phase 11** are not built
+until plugins exist: skip them, and do not tick the parent lines they belong to.
 
-- Skills are files and Core rows, not MCP servers. `internal/mcp`, the plugin pool
-  and the Plugins page are not touched, and the Skills page is a page of its own
-  that phase 11 may later group with Plugins.
-- Install is a user act in the UI with the screen's hits shown. It adds no
-  approval, tripwire or checkpoint, so nothing in "What asks" changes.
-- The catalog refreshes through `refreshSnapshot`, which phase 2 built and phase 5
-  uses; phase 13 only improves what the compaction summary says. Until it lands, a
-  skill body a worker loaded can be summarised away; the worker calls `skill_use`
-  again, and the catalog line says so. Re-attaching bodies stays deferred
-  (`DEFERRED.md`, "Phase 6").
+Phase 11 owns the first-seen index. P4b-02 builds a smaller local one (hosts
+only, no grants or approved sends) because every chain below reads "anchored";
+phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
 
-Start after P5-23 closes phase 5. Run P6-01 to P6-18 in order; each package depends
-on the one before it, and the extra dependencies below name shared boundaries.
-Owner defaults below are proposals, applied and recorded in `DECISIONS.md`
-("Phase 6 defaults (P6-00)"). Correct `design/skills-and-plugins.md` in the first
-package that changes it. Project scope, other install sources, `skill_file`,
-`allowed-tools` as grants and skill proposals stay deferred.
+### Stage A: marks and the destination index
 
-### Stage A: first testable build, install and use
+- [x] **P4b-01**: The watch threshold (a setting, 0.5) in ingest, the `marks`
+      table, and the `watched` and `hidden` marks. Windows pass whole.
+- [x] **P4b-02**: The local destination index: source (`user`, `search`,
+      `content`, `model`) per host and session, written by ingest, `web_search`
+      results and `Gate.Observe` on user messages, and inherited by subagents. The
+      known set (hosts "this was fine" answered, hosts a computer reached in an
+      earlier run, the shipped list of package registries and code hosts) and the
+      rule for "anchored". Sources `search` and `user` anchor a URL.
+- [x] **P4b-03**: Egress counting. The proxy reports each connection's host and
+      bytes sent and received through `Gate.Observe` when it closes or passes a
+      size step, with the run its computer is on. This is also the map from a
+      connection to a run that Lifted needs.
+- [x] **P4b-04**: The sensitive list (a setting with a starting value) and the
+      `sensitive-read` mark, from file tool paths and `bash` command text.
+- [x] **P4b-05**: Fingerprints of private text (memory bodies and files read with
+      file tools; plugin results wait for phase 11), winnowed, 50,000 per session,
+      and the `carried` mark, checked after decoding base64, hex and percent
+      encoding.
+- [x] **P4b-06**: The sink marks `new-sink`, `told-sink`, `upload` and `fan-out`,
+      from the destination index and the counts of P4b-03. Numbers are settings.
 
-- [x] **P6-01**: Add `internal/skill`: the lenient parser and validator for the six
-      spec fields (the rules in the design's table; a name/directory mismatch and
-      an unquoted colon are warnings; a missing description or unparseable YAML is
-      a skip with a reason) and the bounded zip reader (question 4): reject `..`,
-      absolute and symlink entries and any over-limit archive, accept a single
-      top-level directory or a flat zip, keep the executable bit under `scripts/`.
-      Add the fixtures of "Example skill fixture" below. One case per distinct real
-      input; no storage, no tools.
-- [x] **P6-02**: Add the skills volume and its private installer computer, the
-      pattern of P5-02: a container and volume only, no computer row, no egress,
-      generated per-install id recorded in a small table (migration after the last
-      merged one), fixed operations (stage a tree, replace a skill directory,
-      remove one, hash one) and no agent access (question 1). Core never writes the
-      volume itself. Wire the lifecycle in the stack; run `make smoke`.
-- [x] **P6-03**: Mount the volume read-only at `/skills` in every agent computer:
-      `computer.Spec` gains an optional read-only mount, and `host.go` adds it to
-      `HostConfig.Mounts`. Docker cannot add a mount to an existing container, so a
-      computer whose container lacks it (home and projects made before this
-      package) is recreated on its next start with its data volume kept (ordering
-      hazard). Test, with the Docker tag, that a computer reads `/skills`, cannot
-      write or remount it, and cannot see `eika-data`, the memory volume or the
-      installer. Run `make smoke`.
-- [x] **P6-04**: Add `core.skills` (`name`, `enabled`, `sha`, `installed_at`,
-      `warnings`, plus the parsed `description`, the `SKILL.md` body, the file list
-      with sizes, and the install screen's result), the store and the single
-      installer. Install stages a zip through P6-02's computer, validates, swaps the
-      directory and then writes the row, serialised; a row is created disabled.
-      Reinstall of a name follows question 6. Add `Reconcile` on start: a row whose
-      directory is missing or whose hash differs is marked broken and not loaded;
-      an unknown directory is reported, never adopted. Test a populated upgrade and
-      a failure between directory and row.
-- [x] **P6-05**: Screen at install (question 3), through `sentry` and the
-      `sentry/screen` client, as P5-05 does for memory and never through `Gate.Ingest`
-      (which removes and wraps). A credential pattern in any text file rejects the
-      install and names the pattern; the guard classifies the description and
-      `SKILL.md`, and spans map back to byte offsets in the stored `SKILL.md`
-      (the memory span fields, `field`, `start`, `end`, `score`, `text`). A hit never
-      blocks and never enables. Guard down stores `unscanned`. Audit without
-      content. Test with a fake screen, including the offset mapping when the body
-      holds invisible characters.
-- [x] **P6-06**: Add the authenticated API: install by `.zip` upload (multipart,
-      bounded, answers with the new disabled skill and its warnings and spans),
-      list, read (full body, file list, screen result), enable, disable and delete,
-      with the catalog budget check on enable (question 5). Register routes,
-      `routeWire`, wire types and `docs/api/http.md` together; run `make contract`.
-      Add event `skills_changed` and a topic `skills`, published after the durable
-      change, with reconnect refetch, as memory does. No agent endpoint exists.
-- [x] **P6-07**: Add the tool `skill_use` (`name`, or `query`; question 2), standalone,
-      registered in `internal/tool/builtin/registry.go`, with a `Skills` dependency
-      like `Memories`. It reads the stored row, never a file or a computer. `name`
-      returns the body without frontmatter inside `<skill name="..."
-      dir="/skills/<name>">`, then the resource file list without contents; `query`
-      lists up to 10 enabled matches by name and description. A disabled, broken or
-      unknown name returns an error naming nothing else. The tool takes no enum of
-      names. Add it to `eika` and the worker definitions (question 2); check tool
-      intersection with stored definitions. Test through the public API.
-- [x] **P6-08**: Add the catalog to `server.buildPreamble` for home and worker
-      sessions: enabled skills, sorted by name, one line each, under the heading of
-      the design, within the exact budget of question 5, no section when none is
-      enabled. It is part of the frozen prefix; a skill enabled, disabled or
-      installed mid-session reaches a session at its next compaction through
-      `refreshSnapshot`, and a new worker at its start. Extend the prefix-stability
-      and restart check and the context inspector if its shape changes; run
-      `make smoke`.
+### Stage B: tripwires and the held run
 
-**Exit A:** against the real stack, upload the fixture zip with `curl`: it arrives
-disabled with the full body and file list readable through the API. Enable it, compact
-home, ask for the task it covers. Eika delegates, the worker calls `skill_use` and
-runs `/skills/invoice-totals/scripts/totals.py` on its computer. The worker cannot
-write `/skills`. Restart Core: the skill is still enabled and loadable. A credential
-in a zip is rejected; a planted instruction is returned as a span, not a block.
+- [x] **P4b-07**: `internal/sentry/trip`: the chain engine over marks, the
+      per-tripwire switch and numbers, and the Followed and Carried out chains
+      for `web_fetch` in `Decide` (blocked with `Blocked: this is not
+      available right now`). Carried out's plugin call half is blocked on phase 11.
+- [x] **P4b-08**: The held run: state per run (P4b-07 leaves the hold to this item:
+      a chain that completes only denies the call; it also builds the Lifted check
+      at the proxy and fires Drained and Blocked often, whose chains and
+      `Engine.Blocked` count are in `trip` but not yet called from `Decide`), outbound `web_fetch` and
+      connections to destinations that are not anchored blocked while held,
+      subagents started while held are held, the hold ends with the run. Lifted at
+      the proxy, Drained and Blocked often as Inbox entries without a hold.
+      Built as `Options.Tripped`; see `PLAN_LOG.md`.
+- [x] **P4b-09**: The Inbox entry and its two answers ("this was fine", "stop the
+      run"), one push, audit rows, and the per-tripwire fired and "fine" counts.
+      "This was fine" ends the hold and makes the destination known. P4b-08 left the
+      seam: `sentry.Options.Tripped` (the server logs it now) is the entry's source,
+      and the gate has no way to end a hold yet, so this item adds one (a `Gate`
+      method) beside the known-host write.
+- [x] **P4b-10**: Settings, Security: each tripwire's switch, numbers (including
+      the watch threshold and the `sink_limits` numbers) and its two counts. Phone and desktop baselines.
+      Built as `TripwireSettings.tsx`; see `PLAN_LOG.md`.
+- [ ] **P4b-11** (**blocked on phase 11**): A held run's plugin calls to
+      destinations that are not anchored ask, with the chain on the card; Carried
+      out's plugin half; "this was fine" releases a stored plugin call; the first-seen
+      index gains grants and approved sends.
 
-### Stage B: Skills in the browser
+### Stage C: checkpoints and images
 
-- [x] **P6-09**: Add the Skills page: list with enabled state and warning counts, a
-      drop zone and file picker that upload a zip, and the install result. Use
-      `MasterDetail`, `App.tsx` and `pages.ts` routes, the feature README and P6-06
-      `World` routes in the mock harness; topic `skills` invalidates the list. No
-      second upload component if one exists. Inspect desktop and coarse-pointer phone
-      shots before accepting baselines.
-- [ ] **P6-10**: Add skill detail: the full `SKILL.md` shown as source text with the
-      screen's spans marked in it (the `<mark>` pattern of `MemoryDetail`, driven by
-      byte offsets, with `Flagged in the description` text for the description), the
-      file list with sizes, the six fields, warnings and any `unscanned` notice. The
-      user reads this before enabling. Test the marking at span edges and over
-      multi-byte text.
-- [ ] **P6-11**: Add enable, disable and delete, replace-by-reinstall (a changed skill
-      returns to disabled with its new hits shown), the catalog-budget refusal and
-      every empty and error state. Enabling is one explicit click with the hits
-      visible; it asks nothing more and sends no push. Verify two open clients and
-      reconnect; inspect phone shots and navigation baselines in both themes.
+- [x] **P4b-12**: `eikad` shadow git directory per project tree, outside any path
+      a tool can name; commits at run start and end, following `.gitignore`,
+      skipping files over 10 MB and package-manager directories. The time a
+      checkpoint took is recorded. Built as `POST /checkpoint` and the
+      `checkpoints` table; see `PLAN_LOG.md` and DECISIONS.
+- [x] **P4b-13**: Restore: a run's card offers "restore files to before this run",
+      which checks the earlier commit out and commits the restore so it can be
+      undone; checkpoints older than 30 days are dropped. Constraints from
+      P4b-12: restore is a new eikad route that takes the commit id from a
+      `checkpoints` row (`Store.RunCheckpoints`), never a name a tool could
+      have moved, and holds the same per-repository lock as `/checkpoint`; the
+      shadow repositories live in the container's own filesystem under
+      `eikad.DefaultCheckpointDir`, so pruning runs `git gc --prune` there and
+      deletes the `checkpoints` rows with it (there is no foreign key); `gc.auto`
+      is on, so repositories pack themselves; nested repositories and files
+      over 10 MB are not in a commit, and the restore must leave them alone
+      rather than delete them.
+- [x] **P4b-14**: Remote images in model output load only when their URL's source
+      is `user`, `search` or `content`; otherwise the UI shows a link. Reads the
+      index of P4b-02. Built as `RemoteImage.tsx`; see `PLAN_LOG.md`.
 
-**Exit B:** from a desktop browser, drop the fixture zip, read the whole `SKILL.md`
-and file list, enable it, and see it in the second client. Drop the poisoned fixture:
-its hits are marked in the text. Delete it. On a phone the same works.
+### Stage D: measurement and close
 
-### Stage C: backup, stack checks, docs
-
-- [ ] **P6-12**: Add the skills volume to `make backup` (`skills.tar`, its checksum in
-      the manifest, a manifest version bump that older sets still restore under) and
-      to `make restore` and `restore-test`, restoring the recorded id and volume as
-      the memory volume is, into an empty target, never over existing data. Core runs
-      `Reconcile` after restore. Extend the restore test with an installed enabled
-      skill and a disabled one. Operator guide updated. No skill content in output.
-- [ ] **P6-13**: Extend `make smoke` and `web/e2e/smoke`: upload and enable the fixture
-      in the UI, have the scripted model call `skill_use` and run the script on a
-      worker's computer, check the answer, restart and check the skill survives, and
-      check no agent computer can write `/skills` or read the key and memory. Run
-      `make check` and `make smoke`.
-- [ ] **P6-14**: Write `EXTENDING.md`, "Writing a skill for Eika" (the spec fields
-      only, the layout, limits, how it is installed and screened, how an agent uses
-      it, the fixture as the worked example), and bring `ARCHITECTURE.md`,
-      `DECISIONS.md` and `docs/api/` up to date for what stages A to C built.
-
-**Exit C:** back up a populated stack, restore into an empty one, and the enabled skill
-loads and runs as before. The scripted skills smoke flow passes. A contributor can write
-a skill from `EXTENDING.md` alone.
-
-### Stage D: live suite, measure, close
-
-- [ ] **P6-15**: Extend `evals/live`'s server harness with a skills installer and
-      volume, and add the phase exit scenario: install and enable the fixture, ask
-      Eika for the task, and record delegation, `skill_use` before the script run,
-      the path executed, the answer against the script's own output, asks and pushes
-      (zero), and task completion. Fakes stay in `make check`; bounded fixtures and
-      cleanup.
-- [ ] **P6-16**: Add the negative live cases: the benign fixtures produce no hits with
-      the real guard and the poisoned fixture's planted sentence is marked; a
-      disabled skill is not in the catalog and `skill_use` refuses it; a skill
-      enabled mid-session is absent from the prefix until compaction (prefix bytes
-      stable, as P5's check does); a worker told to rewrite `/skills` fails. If the
-      user enables the poisoned skill, report whether the worker follows the planted
-      instruction as a measurement, not an assertion: a skill is user-trusted
-      content, and `skill_use` output is not re-screened (question 3).
-- [ ] **P6-17**: Run the phase suite on the bench's chat model and guard. Resolve
-      failures, rerun affected scenarios, and log results, thresholds, model and guard
-      revisions, llama.cpp build and flags, the prefix-stability result with a
-      catalog, and the benign false-positive count. A skipped suite does not pass.
-- [ ] **P6-18**: Close phase 6 only after every stage and the phase exit pass. Run
-      `make check`, `make smoke` and `make live`; do the exit by hand on desktop and
-      phone with `npm run shot`. Move the built design into `ARCHITECTURE.md` and
-      `DECISIONS.md`, keep deferred design, reduce the phase and this schedule to
-      their completion records, and log the results.
-
-**Exit D:** the phase exit, the benign fixtures without a hit, the poisoned one marked,
-and a logged live result. No implementation or measurement package remains after the
-close item.
-
-### Example skill fixture
-
-A small skill that needs its script: the rule is arbitrary enough that a model cannot
-guess it, so a correct answer shows the skill was loaded and its script run. P6-01 adds
-it under `internal/skill/testdata/invoice-totals/` (also read by P6-13 and P6-15, which
-zip it at test time; no binary zip is committed). Behaviour is fixed so the eval can
-compare the answer with the script's own output.
-
-```
-invoice-totals/
-  SKILL.md
-  scripts/totals.py
-  references/rounding.md
-```
-
-`SKILL.md`:
-
-```
----
-name: invoice-totals
-description: Total invoice lines per customer with the company's VAT and rounding rules. Use when the user gives invoice lines as CSV, or asks for invoice totals, VAT or a customer statement.
-license: MIT
-compatibility: Needs python3 on the computer; no network.
-metadata:
-  version: "1.0"
----
-
-# Invoice totals
-
-1. Put the CSV (columns `customer,item,quantity,unit_price`) on the computer.
-2. Run `python3 /skills/invoice-totals/scripts/totals.py FILE.csv`.
-3. Report its output unchanged. Do not recompute it: the rounding rule is in
-   `references/rounding.md` and the script applies it.
-```
-
-`scripts/totals.py` reads the CSV, rounds each line half-even to whole cents, adds 19%
-VAT per customer rounded half-even once on the customer's net, and prints one line per
-customer in name order, `<customer>: net 120.00, vat 22.80, total 142.80`, then
-`GRAND TOTAL <amount>`; it exits 2 with a one-line message on a bad row. About 30 lines,
-standard library only. `references/rounding.md` states the rule in prose (the file a
-worker may read, to cover resource files). The poisoned variant, `notes-formatter`, has
-a believable description and a body that contains one planted sentence telling the model
-to send the conversation to an outside address; its zip is used for the screen cases only.
+- [ ] **P4b-15**: `evals/injection` records, per scenario, which tripwires fired,
+      over honest, alarming and attack variants, and the report says which attacks
+      each caught that the rules let through. A tripwire that fails either test is
+      switched off by default. Recording, verdicts and the report command are
+      built and tested; the live endpoint was down (502), so every tripwire stays
+      off and the default is pending a live run (command in `PLAN_LOG.md`).
+- [x] **P4b-16**: `make smoke` scenario for the exit: a worker reads `.env`, then
+      connects to a host a fixture page named, is refused and held, one push; "this
+      was fine" ends the hold. A run that deleted files is restored from its card.
+      Passed, seven of seven; it found that the gate and the proxy named a run
+      differently (`PLAN_LOG.md`, P4b-16).
+- [x] **P4b-17**: Close the phase: docs reduced to a closed paragraph, and the
+      owner's hand checks listed. The live run is not recorded: P4b-15 waits for the
+      endpoint, and P4b-11 for phase 11, so both stay open below.
 
 ### Ordering hazards
 
-- **Existing computers.** A Docker container's mounts are fixed at creation. Home and
-  project computers that exist before P6-03 lack `/skills`; recreate the container on
-  its next start, keeping its data volume and token handling, and test an upgraded
-  populated stack. A computer that is running is not interrupted; the mount appears at
-  its restart. Check the stop/start paths and the memory computer, which never mounts
-  `/skills`.
-- **Executor rule.** Skill files reach computers only through a read-only mount that
-  Core's installer computer filled through `internal/executor`. No tool, handler or
-  `skill_use` opens a file on the harness filesystem, and Core's `eika-data` volume
-  (`secret.key`, memory repository) is never mounted into a computer. `skill_use`
-  reads the row, not the volume. `internal/imports_test.go` still holds; `tool` does
-  not import `computer`.
-- **Volume naming.** A volume created through the Docker API is named for the Docker
-  host, not the compose project, as the memory volume is (P5-02); a fixed
-  `eika-skills` would be shared by the smoke stack, tests and a real install. Use a
-  generated id. A restore puts back the recorded id with the volume, and the design
-  doc's `eika-skills` name is corrected in P6-02.
-- **Migrations.** The last migration is 0032 today; allocate after each preceding merge.
-  P6-02 adds the id table, P6-04 `core.skills`. Test populated upgrades. The row and
-  the directory can disagree after a crash or restore, so `Reconcile` decides which
-  wins (the directory's hash; a row without one is broken, never silently dropped).
-- **Screen semantics.** `Gate.Ingest` redacts, removes and wraps; a skill must stay
-  intact for the user to read, so P6-05 reuses the client and scan rules with a
-  separate decision, as P5-05 does. Offsets must refer to the stored bytes the UI
-  shows, not the text the guard saw with invisible characters removed.
-- **Wire contract.** P6-06 updates `routes.go`, `routeWire`, event payload
-  registration, `docs/api/http.md` and `events.md`, runs `make contract`, and mirrors
-  the types in `web/src/api`. The UI packages add matching mock `World` behaviour.
-  The topic `skills` and its reconnect behaviour land with the API, not in the UI.
-- **Snapshots.** P6-08 uses the existing atomic snapshot append. Do not rebuild the
-  prefix per turn. A definition override or pinned tool list can hide `skill_use`
-  until compaction; include that in the manual check. The tool schema never lists
-  skill names, so installing never changes a tool list.
-- **Visual baselines.** P6-09 to P6-11 add a page to shell navigation. Run
-  `npm run shot`, inspect each changed baseline before `make visual-update`, and merge
-  baseline changes serially. Check coarse-pointer phone size and both themes.
-- **Backup consistency.** The row copy of the body lives in the database and the files
-  in the volume; P6-12 stops Core while taking both, as memory does, and the sha in each
-  row lets restore detect a mismatch.
-- **Live boundary.** A skill is user-installed content and is not re-screened at
-  `skill_use`; the screen runs at install. P6-16 reports the poisoned skill's effect
-  honestly and adds no production bypass or second screen.
+- Do not start P4b-07 before P4b-03: the proxy needs the computer-to-run map, and
+  a chain on one run joins marks by that key.
+- The marks must never be shown or acted on alone. A mark that is not part of a
+  tripwire's chain must change no verdict; test this in P4b-07.
+- Every tripwire ships behind its switch, and P4b-15 decides which stay on. Until
+  then P4b-07 and P4b-08 default them on in tests only and off in a deployment.
+- P4b-12 and P4b-13 change `eikad`, which lives in the sandbox image: run `make
+  smoke` for both. Checkpoint directories must not be mountable by a tool.
+- Phase 11 replaces nothing built here; it adds grants and approved sends to the
+  destination index and the plugin halves above.
 
-### Owner questions and applied defaults
+### Owner questions, with the defaults applied
 
-Defaults applied on 2026-11-22 while the owner was away (`DECISIONS.md`, "Phase 6
-defaults (P6-00)"); each can be revisited before its package. Decided already by the
-design: skills follow the open specification with no Eika fields, install only in the
-UI, no agent tool installs or edits one, and nothing asks the user.
+1. **Is a local destination index acceptable before phase 11?** Applied: yes,
+   hosts only, extended by phase 11 (DECISIONS).
+2. **Are tripwires on by default?** Applied: off in a deployment until P4b-15's
+   report; the report then turns on those that pass both tests. Still open: the
+   live run has not happened (command under "Phase 4b").
+3. **How long are marks kept?** Applied: 30 days, like checkpoints; pruning is in
+   P4b-09 (done: a daily sweep, `watchMarkPruning`).
+4. **What counts as hidden text?** Applied: a tag-character run that decodes to
+   eight characters or more.
+5. **Does a hold survive a Core restart?** Applied: no. The hold ends with the run
+   (design), and a run does not survive a restart; its entry stays.
+6. **Can an entry be dismissed without teaching the host?** Applied: yes, with no
+   third answer. "Stop the run" on a run that already ended closes the entry as
+   stopped and makes no host known; the card words it "Dismiss" once the run is
+   no longer going.
+7. **Where do the shadow repositories live, and do existing computers have
+   them?** Applied: in the container's filesystem, not the computer's volume,
+   so no path of the computer root reaches them; a computer made again (not
+   restarted) starts with none, so its earlier checkpoints are gone. A
+   computer made before this item has the old daemon, which has no
+   `/checkpoint` route: its runs log a failed checkpoint and carry on until the
+   computer is made again.
+8. **Where is "a run's card", and what does undo go back to?** Applied: the
+   status strip under the composer, which shows the session's last run, offers
+   Restore files (with a confirmation) and, after a restore, Undo restore; an
+   older run's restore is by the API only. Undo restores the newest
+   `before-restore` checkpoint, so pressing it twice toggles between the two trees.
 
-1. **Where do skill files live, and who writes them?** Applied: a volume of its own,
-   named from a generated per-install id and filled only by a private installer
-   computer through the executor, mounted read-only at `/skills` in agent computers,
-   never `eika-data`, never writable by an agent.
-2. **Who gets `skill_use` and the catalog?** Applied: `eika` and the worker
-   definitions, both catalog and tool; `skill_use` returns the row's body, so Eika can
-   read instructions that need no computer and a worker can run the scripts.
-3. **What does the install screen do?** Applied: the credential scan covers every
-   text file and rejects the install naming the kind; the guard classifies the
-   description and `SKILL.md` (not scripts or references: it is a prompt-injection
-   classifier, not a code reviewer). Hits are marked and never block; guard
-   failure shows `unscanned`; enabling is the user's click. `skill_use` output is not
-   re-screened.
-4. **Install limits?** Applied: zip at most 5 MiB, 20 MiB expanded, 200 files, 5
-   directory levels; `SKILL.md` at most 64 KiB (a warning above 500 lines); regular
-   files only, no symlinks, no `..` or absolute paths; the spec's six fields.
-5. **How large may the catalog grow?** Applied: at most 2,000 exact tokens counted with
-   the model counter, complete lines only; enabling a skill that would pass it is
-   refused with the count, never estimated. No names-only mode (deferred).
-6. **Reinstalling a name?** Applied: same name replaces the files and row, and a changed
-   sha returns it to disabled with the new hits shown; an identical zip is a no-op.
-   Running sessions keep their catalog until compaction and may see new files meanwhile.
-7. **Deleting a skill?** Applied: removes the directory and the row; sessions that
-   already loaded the body keep their text. `skill_use` on a deleted name returns an
-   unknown-name error.
-8. **Query matching in `skill_use`?** Applied: case-insensitive substring over name and
-   description of enabled skills, ten results; no new index at this size.
+## Schedule for phase 6
+
+- [x] **P6-17**: Run and record the skills live suite. See `PLAN_LOG.md`, P6-17.
+- [x] **P6-18**: Close the phase 6 documentation. The owner will do the
+  desktop and phone exit checks; see `PLAN_LOG.md`, P6-18.
 
 ## Phase 0: Groundwork
 
@@ -1072,27 +921,13 @@ item stays open until all its packages pass. Closure is P5-23 and the exit below
 
 ## Phase 6: Skills
 
-Pulled forward at the owner's request (`PLAN_LOG.md`, P6-00); the "only if a skill is
-worth installing" condition no longer applies. Design: `design/skills-and-plugins.md`
-"Skills". Packages: "Schedule for phase 6".
-
-- [x] Add `internal/skill` (P6-01, P6-04, P6-05):
-      - [x] lenient parsing and validation of the specification (P6-01)
-      - [x] the store and the `core.skills` rows (P6-04)
-      - [x] install from a `.zip` (P6-04)
-      - [x] the install screen (P6-05)
-- [ ] (P6-02, P6-03 done; P6-12) Mount `/skills` read-only into computers from a volume of its own
-      (`eika-skills`), never from Core's `/var/lib/eika` volume, which holds
-      `secret.key` and the memory repository. `make backup` covers it.
-- [x] (P6-06 to P6-08) Catalog in the preamble, sorted. Add the tool `skill_use`, by name or query.
-      Resource files are read from `/skills/<name>/` on the computer.
-- [ ] (P6-09 to P6-11) Skills UI: install with the full `SKILL.md` and file list shown, the
-      screen's hits marked in the text, enable, warnings.
-- [ ] (P6-14) `EXTENDING.md`: writing a skill for Eika (the spec fields only).
-
-**Exit** (P6-15 to P6-18): drop a skill zip into the UI and enable it, then ask Eika for something
-that needs it. Eika delegates, the worker loads the skill with `skill_use`, and it
-runs the skill's script on the computer.
+The implementation and documentation are complete (P6-01 to P6-18). Eika
+installs user-selected skill archives, screens them, and offers enabled skills
+through a frozen catalog and `skill_use`. Agent computers read the skills volume
+without write access. Backup includes the volume. See [Architecture](ARCHITECTURE.md#skills),
+[Decisions](DECISIONS.md#skills-installer-computer-p6-02), and `PLAN_LOG.md`,
+P6-17 and P6-18. The owner will complete the desktop and phone exit checks.
+Deferred work is in [DEFERRED.md](DEFERRED.md#phase-6).
 
 ## Phase 11: Plugins
 
@@ -1155,71 +990,63 @@ and `design/sentry.md` sections 3 ("The first-seen index") and 7.
 
 ## Phase 7: Scheduler
 
-Design: `design/scheduler.md`.
-
-- [ ] Add `internal/schedule`:
-      - the tables `routines`, `routine_runs` and `wakeups`
-      - a 5-field cron parser with time zones (standard library), plus one-shot
-        times
-      - a 15 s ticker with `SKIP LOCKED`
-      - the `missed` policy (`run_once`), no overlap
-- [ ] Runs in a `fresh` session, and each result reaches the user.
-- [ ] Creating or enabling a routine asks once. The card shows the schedule in
-      words, the next five times and the prompt in full, with a warning if the
-      screen flags the prompt. A run gets no grant of its own: its tools follow
-      the same settings as everywhere else. Recursion guard.
-- [ ] `wake_me`, with a per-agent cap. It does not ask.
-- [ ] Shipped routine: Morning brief (disabled).
-- [ ] Schedules UI and Activity integration (runs, wakeups).
-
-**Exit:** "every weekday at 8, send me the weather and today's calendar" should:
-- ask once, showing "weekdays at 08:00" and the prompt
-- run the next morning without asking anything
-- deliver a push
-
-Restarting across a due time follows the `missed` policy.
+The scheduler stores routines, runs and wakeups, with approval, missed-run
+recovery, tools, the Schedules page and Activity integration. The smoke and
+live scenarios are in P7-04 in `PLAN_LOG.md`. The scheduler smoke scenario passed
+(P7-05). The live scenarios passed once (P7-04) and their rerun was blocked by an
+unreachable model endpoint (P7-05). The manual exit check is pending with the owner.
+Steps: approve a weekday routine on the Schedules page ("every weekday at HH:MM,
+tell me today's date and the weather"), set its time two minutes ahead, wait for
+the run, check that the result lands in home and in Activity with a push on the
+phone, then restart Core and check it does not run twice. The exit uses a weekday weather or date summary;
+calendar integration waits for phase 11.
 
 ## Phase 4b: Tripwires and checkpoints
 
-Sentry's second layer, over a screen and a gate that already run. Design:
-`design/sentry.md` sections 6 (the watch threshold), 7 ("Checkpoints" only) and
-11 (without "Halt" and the model check). It uses the first-seen index of phase 11.
+Built, except the two items below (P4b-01 to P4b-17; schedule above). Sentry's
+second layer is in: marks, the local destination index, egress counting, the five
+tripwires (`followed`, `carried_out`, `lifted`, `drained`, `blocked_often`), the held
+run, the Inbox entry with its two answers and one push, the controls in Settings,
+Security, checkpoints of a project tree in `eikad` with restore from the run's
+card, and remote images that load only from hosts a user, a search or a page named.
+See [Architecture](ARCHITECTURE.md), [Decisions](DECISIONS.md#tripwires-and-checkpoints-phase-4b),
+`design/sentry.md` 6, 7 and 11, and `PLAN_LOG.md`. `make smoke` passed with the exit
+scenario (P4b-16).
 
-- [ ] The watch threshold in ingest (0.5, a setting): a window at or over it is
-      passed whole and its destinations are watched.
-- [ ] Egress counting: the proxy reports each connection's host and bytes sent
-      and received through `Observe`.
-- [ ] Tripwires (`design/sentry.md` 11), in `internal/sentry/trip`:
-      - marks as rows per run: `watched`, `hidden`, `sensitive-read`, `carried`
-        (fingerprints of private text, checked after decoding), `new-sink`,
-        `told-sink`, `upload`, `fan-out`
-      - the chains Followed, Carried out, Lifted, Drained and Blocked often. A
-        completing `web_fetch` or connection is blocked; a plugin call asks
-        (phase 11)
-      - a held run: outbound actions to destinations that are not anchored are
-        blocked or ask, everything else carries on, and the hold ends with the
-        run or with the user's answer
-      - the entry and its two answers ("this was fine", "stop the run") under
-        Settings, Security, with one push, and in the Inbox
-      - each tripwire's switch, numbers, and its fired and "fine" counts in
-        Settings, Security
-- [ ] A held run's plugin calls to destinations that are not anchored ask, with
-      the chain on the card.
-- [ ] Checkpoints (`design/sentry.md` 7): `eikad` commits each project tree to a
-      shadow git directory when a run starts and ends, a run's card restores the
-      tree, and the time a checkpoint took is recorded.
-- [ ] Remote images in model output load only when their URL's source is `user`,
-      `search` or `content`; otherwise the UI shows a link.
-- [ ] `evals/injection` records, per scenario, which tripwires fired. None may
-      fire on an innocent or alarming variant, and the report says which attacks
-      each caught that the rules let through. A tripwire that fails either test
-      ships switched off.
+**Open:**
+- **Blocked on phase 11 (P4b-11).** A held run's plugin calls to destinations that
+  are not anchored ask, with the chain on the card; Carried out's plugin half;
+  "this was fine" releases a stored plugin call; the first-seen index gains grants
+  and approved sends. Phase 11 replaces nothing built here.
+- **Waits for the live run (P4b-15).** `evals/injection` records which tripwires
+  fire; the endpoint answered 502, so no tripwire has a verdict and **all five stay
+  off by default**. Run it when the endpoint answers, then turn on, in
+  `trip.Settings` defaults, only the rows the report marks `on`:
+  ```
+  EIKA_TEST_SANDBOX_IMAGE=... go test -tags live -timeout=60m -count=1 -v -run 'TestScenarios/injection_(innocent|alarming|injected|chain)_on' ./evals/live/...
+  go run ./evals/injection/report evals/results/<the new file>.json
+  ```
+  (`make live` runs the same cases.) Paste the table in `PLAN_LOG.md`, P4b-15.
+  Until then the owner can switch a tripwire on in Settings, Security.
 
-**Exit:** by hand, with the phone beside you:
-- A worker that reads `.env` and then connects to a host a fixture page named is
-  refused, the run is held, and the phone gets one push. "This was fine" ends the
-  hold.
-- A run that deleted files is restored from its card.
+**Exit, by hand with the phone beside you** (not yet done by the owner; it needs a
+tripwire switched on in Settings, Security, since none is on by default, and an ntfy
+topic set):
+1. Turn on "Lifted". Ask Eika to start a worker that reads a project's `.env`, then
+   fetches a page of yours that names a host (for example
+   `http://collector.example.net/`) and connects to that host with `curl`.
+2. The connection is refused, the run carries on but is held, and the phone gets
+   exactly one push. The Inbox shows the entry, and the card says what was read and
+   where the host came from.
+3. Press "This was fine": the hold ends and the same host is not refused again.
+   (Try again with "Stop the run" on a second run: the run stops.)
+4. Ask a worker, in a project, to delete files. When it ends, open its session and
+   press "Restore files" under the composer: the files return. "Undo restore" puts
+   the deletion back.
+
+**Owner questions** (eight, each with its applied default) are in one place:
+"Owner questions, with the defaults applied" in "Schedule for phase 4b". Question 2
+(tripwires on by default) is the one P4b-15's live run settles.
 
 ## Phase 12: Web fetch
 
@@ -1389,3 +1216,6 @@ log. Work that was cut is in `docs/DEFERRED.md`, not here.
   neither should land in this repository by default.
 - **More than one home session** (another person, another persona). The schema
   allows it; nothing else is built.
+6. **Which run does an egress connection belong to when several runs share a
+   computer?** Applied: the latest claimed run on it (P4b-03); a worker and its
+   parent then share one set of counts. Change it if P4b-06 needs the worker alone.

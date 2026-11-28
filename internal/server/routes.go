@@ -12,10 +12,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
 	s.mux.HandleFunc("GET /api/healthz", s.handleHealth)
 
-	// The event stream needs nothing but the bus, so it is served even by a
-	// harness that has no database; every other route reads or writes rows.
+	// The event stream and schedule preview do not need a database.
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/events", s.handleEvents)
+	api.HandleFunc("POST /api/routines/preview", s.handleRoutinePreview)
 	if s.deps.Store != nil {
 		// Setup and sign-in are how a browser gets a token, so they are the
 		// routes under /api that need none.
@@ -41,6 +41,16 @@ func (s *Server) routes() {
 
 // resourceRoutes registers the routes that read or write the database.
 func (s *Server) resourceRoutes(api *http.ServeMux) {
+	api.HandleFunc("GET /api/routines", s.handleRoutines)
+	api.HandleFunc("POST /api/routines", s.handleCreateRoutine)
+	api.HandleFunc("GET /api/routines/{id}", s.handleRoutine)
+	api.HandleFunc("PATCH /api/routines/{id}", s.handleUpdateRoutine)
+	api.HandleFunc("DELETE /api/routines/{id}", s.handleDeleteRoutine)
+	api.HandleFunc("POST /api/routines/{id}/approve", s.handleRoutineEnable(true))
+	api.HandleFunc("POST /api/routines/{id}/disable", s.handleRoutineEnable(false))
+	api.HandleFunc("GET /api/routines/{id}/runs", s.handleRoutineRuns)
+	api.HandleFunc("GET /api/wakeups", s.handleWakeups)
+	api.HandleFunc("DELETE /api/wakeups/{id}", s.handleCancelWakeup)
 	api.HandleFunc("GET /api/instructions", s.handleInstructions)
 	api.HandleFunc("PUT /api/instructions", s.handlePutInstructions)
 	api.HandleFunc("DELETE /api/instructions", s.handleDeleteInstructions)
@@ -69,6 +79,10 @@ func (s *Server) resourceRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/inbox/memories", s.handleInboxMemories)
 	api.HandleFunc("POST /api/inbox/memories/{name}/accept", s.handleAcceptMemory)
 	api.HandleFunc("POST /api/inbox/memories/{name}/reject", s.handleRejectMemory)
+	api.HandleFunc("GET /api/inbox/tripwires", s.handleTripwireEntries)
+	api.HandleFunc("POST /api/inbox/tripwires/{id}/fine", s.handleTripwireFine)
+	api.HandleFunc("POST /api/inbox/tripwires/{id}/stop", s.handleTripwireStop)
+	api.HandleFunc("GET /api/tripwires/counts", s.handleTripwireCounts)
 
 	api.HandleFunc("POST /api/skills", s.handleInstallSkill)
 	api.HandleFunc("GET /api/skills", s.handleListSkills)
@@ -88,6 +102,7 @@ func (s *Server) resourceRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sessions/{id}/head", s.handleSetSessionHead)
 	api.HandleFunc("GET /api/sessions/{id}/context", s.handleSessionContext)
 	api.HandleFunc("GET /api/sessions/{id}/prediction", s.handleSessionPrediction)
+	api.HandleFunc("GET /api/sessions/{id}/image-sources", s.handleImageSources)
 	api.HandleFunc("GET /api/sessions/{id}/calls", s.handleSessionCalls)
 	api.HandleFunc("GET /api/sessions/{id}/calls/{call_id}", s.handleSessionCall)
 
@@ -96,6 +111,8 @@ func (s *Server) resourceRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sessions/{id}/compact", s.handleCompact)
 	api.HandleFunc("POST /api/sessions/{id}/cancel", s.handleCancelSubagent)
 	api.HandleFunc("POST /api/runs/{id}/abort", s.handleAbortRun)
+	api.HandleFunc("GET /api/runs/{id}/checkpoints", s.handleRunCheckpoints)
+	api.HandleFunc("POST /api/runs/{id}/restore", s.handleRestoreRun)
 	api.HandleFunc("POST /api/questions/{id}/answer", s.handleAnswerQuestion)
 	api.HandleFunc("GET /api/tools", s.handleListTools)
 

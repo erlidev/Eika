@@ -110,11 +110,13 @@ fmt-check:
 	cd $(WEB) && $(NPM) run format:check
 
 ## check: every check this project has, the visual suite included. The fast
-## checks run side by side, then the visual suite runs once they pass. The
+## checks run side by side, then the sentry benchmark runs alone (its 1 ms
+## limit is a timing, so it is not measured under load), then the visual suite. The
 ## first run also downloads Chromium. About a minute in all; while iterating,
 ## run the targets it lists one at a time.
 check: web-install
-	$(MAKE) -j --output-sync=target fmt-check lint-go lint-web test-go typecheck test-web bench-sentry
+	$(MAKE) -j --output-sync=target fmt-check lint-go lint-web test-go typecheck test-web
+	$(MAKE) bench-sentry
 	$(MAKE) visual
 
 typecheck: web-install
@@ -141,7 +143,8 @@ shot: web-install
 
 ## smoke: build the whole stack as `make local` does, with a scripted model
 ## (compose.smoke.yaml), and drive it from the guided setup to a shell
-## command run in a sandbox and a memory flow (web/e2e/smoke). It waits for the guard, which runs
+## command run in a sandbox, memory and skills flows (web/e2e/smoke). It waits
+## for the guard, which runs
 ## from its real image. It needs Docker and takes a few
 ## minutes on a first build. The stack is removed afterwards, pass or fail.
 smoke: web-install playwright-browser

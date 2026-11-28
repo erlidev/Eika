@@ -22,6 +22,7 @@ import (
 	"github.com/erlidev/eika/internal/mcp"
 	"github.com/erlidev/eika/internal/memory"
 	"github.com/erlidev/eika/internal/provider"
+	"github.com/erlidev/eika/internal/schedule"
 	"github.com/erlidev/eika/internal/search"
 	"github.com/erlidev/eika/internal/search/fetch"
 	"github.com/erlidev/eika/internal/secret"
@@ -192,12 +193,17 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 		s.tree = session.NewTree(deps.Store)
 	}
 	if deps.Store != nil {
-		o := sentry.Options{Audit: deps.Store, Halts: deps.Store, Withheld: deps.Store, TrustedSource: deps.Store.IsTrustedSource, BlockedHost: deps.Store.IsBlockedHost, Threshold: cfg.ScreenThreshold, Log: log}
+		o := sentry.Options{Audit: deps.Store, Halts: deps.Store, Withheld: deps.Store, Marks: deps.Store, Destinations: deps.Store, TrustedSource: deps.Store.IsTrustedSource, BlockedHost: deps.Store.IsBlockedHost, Threshold: cfg.ScreenThreshold, Log: log}
 		if cfg.GuardURL != "" {
 			o.Screen = screen.New(cfg.GuardURL)
 		}
 		o.ScreenSettings = s.screenSettings
 		o.MemoryThreshold = s.memoryScreenThreshold
+		o.WatchThreshold = s.watchThreshold
+		o.SensitiveList = s.sensitiveList
+		o.SinkLimits = s.sinkLimits
+		o.Tripwires = s.tripwires
+		o.Tripped = s.tripped
 		o.GuardChanged = func(up bool) {
 			if s.notifications != nil {
 				message := "The guard is unavailable. Untrusted content cannot be screened."
@@ -225,7 +231,7 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 		// are bounded by the server, not by a request.
 		s.subagents = subagent.New(context.Background(), deps.Store, subagent.Options{
 			Run: s.runSubagent, Final: s.finalMessage, Limit: s.subagentLimit, Reported: s.subagentReported,
-			Ended:  s.subagentEnded,
+			Ended: s.subagentEnded, Started: s.subagentStarted,
 			Screen: s.screenReport,
 			Events: deps.Bus, Log: log,
 		})
@@ -257,11 +263,20 @@ func (s *Server) Run(ctx context.Context) error {
 		if err := s.reconcileSessions(ctx); err != nil {
 			return fmt.Errorf("reconcile sessions: %w", err)
 		}
+		if err := s.deps.Store.RecoverSchedule(ctx); err != nil {
+			return fmt.Errorf("recover scheduler: %w", err)
+		}
+		if err := s.recoverRoutineNotices(ctx); err != nil {
+			return fmt.Errorf("recover routine notices: %w", err)
+		}
 		// The queue knows its pools before the first run asks for a lease.
 		s.syncInference(ctx)
 		watchCtx, cancel := context.WithCancel(ctx)
 		var wg sync.WaitGroup
 		wg.Go(func() { s.watchIdleCompaction(watchCtx) })
+		wg.Go(func() { s.watchMarkPruning(watchCtx) })
+		wg.Go(func() { s.watchCheckpointPruning(watchCtx) })
+		wg.Go(func() { (schedule.Engine{Store: s.deps.Store, Runner: scheduleRunner{s}, Log: s.log}).Run(watchCtx) })
 		if s.deps.Providers != nil {
 			wg.Go(func() { s.probeProviders(watchCtx) })
 		}

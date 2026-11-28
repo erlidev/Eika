@@ -75,6 +75,10 @@ func TestScreenSettingValidation(t *testing.T) {
 		{settingScreenThreshold, "0.9", true}, {settingScreenThreshold, "0", false},
 		{settingScreenThreshold, "1.1", false}, {settingScreenThreshold, "null", true},
 		{settingMemoryScreenThreshold, "0.99", true}, {settingMemoryScreenThreshold, "0", false}, {settingMemoryScreenThreshold, "1.1", false},
+		{settingWatchThreshold, "0.5", true}, {settingWatchThreshold, "0", false},
+		{settingSensitiveList, `["\\.env"]`, true}, {settingSensitiveList, `["("]`, false}, {settingSensitiveList, `"x"`, false},
+		{settingSinkLimits, `{"fan_out_urls":8}`, true}, {settingSinkLimits, `{"upload_ratio":0}`, false},
+		{settingTripwires, `{"followed":true}`, true}, {settingTripwires, `{"blocked_limit":0}`, false},
 	} {
 		err := s.validateSetting(context.Background(), tc.key, []byte(tc.value))
 		if (err == nil) != tc.valid {

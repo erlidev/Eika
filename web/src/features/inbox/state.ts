@@ -1,43 +1,8 @@
-/** The pure part of the Inbox: flagged text split for highlighting, and what an answer's failure says. */
+/** The pure part of the Inbox: what an answer's failure says. */
 
 import { ApiError } from "@/api/client";
-import type { MemoryScreenSpan } from "@/api/types";
+import type { TripwireEntry, TripwireName } from "@/api/types";
 import { failureText } from "@/lib/failure";
-
-/** Segment is a run of a field's text, flagged or not. */
-export type Segment = { text: string; flagged: boolean };
-
-/**
- * segments splits a field's text at the screen's spans of that field. The
- * harness counts spans in bytes of the UTF-8 text, so the split works on
- * bytes; overlapping spans merge and a span outside the text is dropped.
- */
-export function segments(
-  text: string,
-  field: MemoryScreenSpan["field"],
-  spans: readonly MemoryScreenSpan[],
-): Segment[] {
-  const bytes = new TextEncoder().encode(text);
-  const decoder = new TextDecoder();
-  const ranges = spans
-    .filter((s) => s.field === field && s.start >= 0 && s.start < s.end && s.start < bytes.length)
-    .map((s) => ({ start: s.start, end: Math.min(s.end, bytes.length) }))
-    .sort((a, b) => a.start - b.start);
-  const out: Segment[] = [];
-  let at = 0;
-  for (const range of ranges) {
-    const start = Math.max(range.start, at);
-    if (range.end <= start) continue;
-    if (start > at) out.push({ text: decoder.decode(bytes.slice(at, start)), flagged: false });
-    const text = decoder.decode(bytes.slice(start, range.end));
-    const last = out[out.length - 1];
-    if (last?.flagged === true && start === at) last.text += text;
-    else out.push({ text, flagged: true });
-    at = range.end;
-  }
-  if (at < bytes.length) out.push({ text: decoder.decode(bytes.slice(at)), flagged: false });
-  return out.length === 0 ? [{ text, flagged: false }] : out;
-}
 
 /** Answer is what the user did to a pending memory. */
 export type Answer = "accept" | "reject";
@@ -60,4 +25,37 @@ export function answerFailure(answer: Answer, error: unknown): string {
     }
   }
   return failureText(`${verb} the memory`, error);
+}
+
+/** tripwireTitle names the chain in the words of the design, for a card's heading. */
+export const tripwireTitle: Record<TripwireName, string> = {
+  followed: "A suspect page's destination was followed",
+  carried_out: "Private text was sent to a new place",
+  lifted: "A sensitive read, then a new connection",
+  drained: "A large amount of data was sent out",
+  blocked_often: "Blocked many times in one run",
+};
+
+/** TripwireAnswer is what the user did to an open entry. */
+export type TripwireAnswer = "fine" | "stop";
+
+/**
+ * tripwireState says what the entry's run is doing now, so the card is honest
+ * about what the answers can still change: a hold lasts only while its run does.
+ */
+export function tripwireState(entry: TripwireEntry): string {
+  if (!entry.running) {
+    return entry.held ? "The run has ended, and with it the hold." : "The run has ended.";
+  }
+  return entry.held
+    ? "The run is held: its fetches and connections to places it has not been given are blocked."
+    : "The run carries on.";
+}
+
+/** tripwireFailure says plainly why an answer did not go through. 409 means the entry was answered elsewhere. */
+export function tripwireFailure(answer: TripwireAnswer, error: unknown): string {
+  if (error instanceof ApiError && error.status === 409) {
+    return "This was already answered, possibly on another device. The card now shows its current state.";
+  }
+  return failureText(answer === "stop" ? "stop the run" : "answer this", error);
 }

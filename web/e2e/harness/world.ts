@@ -1,3 +1,4 @@
+import type { Routine, Wakeup } from "../../src/features/schedules/types.ts";
 /**
  * The in-memory world a mock harness serves: every table the HTTP API reads,
  * plus the session trees a replay walks. A scenario is a function that builds
@@ -30,6 +31,8 @@ import type {
   QueuedMessage,
   Withheld,
   Memory,
+  RunCheckpoint,
+  TripwireEntry,
   Skill,
   Provider,
   ProbeFindings,
@@ -110,6 +113,8 @@ export type World = {
   tools: Tool[];
   /** entries holds each session's tree, keyed by session id, in insertion order. */
   entries: Record<string, Entry[]>;
+  /** imageSources is where each host first appeared, for every session; a host not listed is `model`. */
+  imageSources: Record<string, string>;
   runs: Record<string, Run>;
   /** activeRuns maps a session to the run that is going on it. */
   activeRuns: Record<string, string>;
@@ -136,8 +141,32 @@ export type World = {
   projectInstructionVersions: Record<string, number>;
   /** memories is GET /api/memories: every memory; content_sha is computed by the route. */
   memories: Memory[];
+  /**
+   * checkpointed says every run has a start checkpoint of its project tree;
+   * checkpoints holds what a restore added, by run id, labels in order.
+   */
+  checkpointed: boolean;
+  checkpoints: Record<string, RunCheckpoint["label"][]>;
+  /** tripwires is GET /api/inbox/tripwires: every entry; the route lists the open ones. */
+  tripwires: TripwireEntry[];
   /** skills is GET /api/skills: every installed skill, in any order; the route sorts. */
   skills: Skill[];
+  routines: Routine[];
+  wakeups: Wakeup[];
+  routineRuns: Record<
+    string,
+    {
+      id: string;
+      session_id: string;
+      scheduled_at: string;
+      outcome: string;
+      reason: string;
+      tokens: number | null;
+      duration_ms: number | null;
+      started_at: string;
+      finished_at: string | null;
+    }[]
+  >;
   /** withheld is GET /api/withheld: every removal, in any order; the route sorts. */
   withheld: Withheld[];
   guard: "unknown" | "up" | "down";
@@ -178,9 +207,26 @@ export function emptyWorld(): World {
         compact_idle_fill: 60,
         compact_idle_minutes: 30,
         subagent_max_running: 4,
+        wakeups_max: 20,
         maintenance_idle_seconds: 120,
         aging_seconds: 300,
         preempt_running: false,
+        watch_threshold: 0.5,
+        sensitive_list: ["\\.env$", "id_rsa", "^(env|printenv)$"],
+        sink_limits: {
+          upload_bytes: 1048576,
+          upload_ratio_bytes: 65536,
+          upload_ratio: 10,
+          fan_out_urls: 16,
+        },
+        tripwires: {
+          followed: false,
+          carried_out: false,
+          lifted: false,
+          drained: false,
+          blocked_often: false,
+          blocked_limit: 10,
+        },
         sandbox_limits: { cpus: 0, memory_mb: 0, pids: 4096 },
         sandbox_egress: { mode: "public", allow: [...defaultAllowlist] },
         // As the harness documents them in docs/api/http.md.
@@ -225,6 +271,7 @@ export function emptyWorld(): World {
     untitled: [],
     tools: toolCatalog(),
     entries: {},
+    imageSources: {},
     runs: {},
     activeRuns: {},
     questions: [],
@@ -251,7 +298,13 @@ export function emptyWorld(): World {
     projectInstructions: {},
     projectInstructionVersions: {},
     memories: [],
+    tripwires: [],
+    checkpointed: false,
+    checkpoints: {},
     skills: [],
+    routines: [],
+    wakeups: [],
+    routineRuns: {},
     withheld: [],
     guard: "up",
     trustedSources: [],

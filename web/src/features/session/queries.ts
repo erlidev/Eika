@@ -14,6 +14,8 @@ import {
   getSessionOutline,
   getSessionPrediction,
   postMessage,
+  restoreRun,
+  runCheckpoints,
   setSessionHead,
 } from "@/api/routes";
 import type {
@@ -23,7 +25,10 @@ import type {
   MessageImage,
   NextPrediction,
   PostMessage,
+  RestoreResult,
+  RestoreTarget,
   Run,
+  RunCheckpoints,
   RunStatus,
   Session,
   SessionOutline,
@@ -98,6 +103,26 @@ export function useCompact(sessionId: string): UseMutationResult<Run, Error, Com
   return useMutation({
     mutationFn: (input: CompactRequest) => compactSession(sessionId, input),
     onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.runStatus(sessionId) }),
+  });
+}
+
+/** useRunCheckpoints reads the commits of a finished run's project tree. */
+export function useRunCheckpoints(runId: string | undefined): UseQueryResult<RunCheckpoints> {
+  return useQuery({
+    queryKey: queryKeys.runCheckpoints(runId ?? ""),
+    queryFn: ({ signal }) => runCheckpoints(runId ?? "", signal),
+    enabled: runId !== undefined,
+  });
+}
+
+/** useRestoreRun puts a run's project tree back as it was when the run started. */
+export function useRestoreRun(
+  runId: string,
+): UseMutationResult<RestoreResult, Error, RestoreTarget> {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (target) => restoreRun(runId, target),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.runCheckpoints(runId) }),
   });
 }
 

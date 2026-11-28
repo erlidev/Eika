@@ -6,7 +6,7 @@
  * to a worker on the home computer, which proves eikad runs it there.
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 
 import { expect, test } from "@playwright/test";
 
@@ -399,5 +399,381 @@ test("memory: save, compaction, edit, Inbox answer, restart, and no agent comput
   expect(mounts.some((line) => line.includes("eika.role:memory"))).toBe(true);
   for (const line of mounts.filter((l) => !l.includes("eika.role:memory"))) {
     expect(line).not.toContain("/var/lib/eika/memory");
+  }
+});
+
+test("skills: install, use, isolate, and survive restart", async ({ page, request }) => {
+  const headers = { Authorization: `Bearer ${process.env.EIKA_SMOKE_TOKEN ?? ""}` };
+  const zip = execFileSync("python3", [
+    "-c",
+    `
+import io, pathlib, sys, zipfile
+root = pathlib.Path('../internal/skill/testdata/invoice-totals')
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as archive:
+    for path in sorted(root.rglob('*')):
+        if path.is_file():
+            archive.write(path, pathlib.Path('invoice-totals') / path.relative_to(root))
+sys.stdout.buffer.write(buf.getvalue())
+`,
+  ]);
+  await page.goto("/skills");
+  const signIn = page.getByRole("button", { name: "Sign in" });
+  if (await signIn.isVisible({ timeout: 3000 }).catch(() => false)) {
+    await page.getByLabel("Password", { exact: true }).fill("smoke-password");
+    await signIn.click();
+  }
+  await page
+    .getByLabel("Skill zip")
+    .setInputFiles({ name: "invoice-totals.zip", mimeType: "application/zip", buffer: zip });
+  await page.getByRole("link", { name: "Review invoice-totals" }).click();
+  await expect(page.getByRole("region", { name: "SKILL.md" })).toContainText("Run `python3");
+  await expect(page.getByRole("region", { name: "Files" })).toContainText("scripts/totals.py");
+  await page.getByRole("button", { name: "Enable", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Disable", exact: true })).toBeVisible();
+
+  const home = (
+    (await (await request.get("/api/home", { headers })).json()) as { session: { id: string } }
+  ).session;
+  await expect
+    .poll(
+      async () => {
+        const reply = await request.get(`/api/sessions/${home.id}/run`, { headers });
+        return reply.ok() && !((await reply.json()) as { active: boolean }).active;
+      },
+      { timeout: 60_000, intervals: [1000] },
+    )
+    .toBe(true);
+  await page.goto("/");
+  await page.getByLabel("Message", { exact: true }).fill("Total the invoice");
+  await page.getByLabel("Message", { exact: true }).press("Enter");
+  await expect
+    .poll(
+      async () => {
+        const reply = await request.get("/api/sessions", { headers });
+        if (!reply.ok()) return false;
+        const rows = (
+          (await reply.json()) as {
+            sessions: { id: string; name?: string; parent_session_id?: string }[];
+          }
+        ).sessions;
+        const worker = rows.find(
+          (row) => row.name === "smoke-skill-worker" && row.parent_session_id === home.id,
+        );
+        if (!worker) return false;
+        const path = await request.get(`/api/sessions/${worker.id}/path`, { headers });
+        if (!path.ok()) return false;
+        const messages = ((await path.json()) as { messages: { role: string; content?: string }[] })
+          .messages;
+        return messages.some(
+          (message) =>
+            message.role === "assistant" &&
+            message.content?.includes("Acme: net 20.00, vat 3.80, total 23.80") &&
+            message.content.includes("GRAND TOTAL 23.80") &&
+            message.content.includes("skills-read-only") &&
+            message.content.includes("private-hidden"),
+        );
+      },
+      { timeout: 90_000, intervals: [1000] },
+    )
+    .toBe(true);
+
+  const before = (await (await request.get("/api/skills/invoice-totals", { headers })).json()) as {
+    enabled: boolean;
+    sha: string;
+    source: string;
+  };
+  expect(before.enabled).toBe(true);
+  execSync(`${process.env.EIKA_SMOKE_COMPOSE ?? "false"} restart eika`, {
+    cwd: "..",
+    stdio: "inherit",
+    timeout: 120_000,
+  });
+  await expect
+    .poll(
+      async () =>
+        (await request.get("/api/skills/invoice-totals", { headers }).catch(() => null))?.status(),
+      { timeout: 180_000, intervals: [2000] },
+    )
+    .toBe(200);
+  const after = (await (
+    await request.get("/api/skills/invoice-totals", { headers })
+  ).json()) as typeof before;
+  expect(after.enabled).toBe(true);
+  expect(after.sha).toBe(before.sha);
+  expect(after.source).toBe(before.source);
+
+  const ids = execSync(
+    "docker ps -aq --filter label=eika.computer --filter network=eika_smoke_sandbox; docker ps -aq --filter label=eika.computer --filter network=eika_smoke_sandbox_internal",
+    { encoding: "utf8" },
+  )
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  expect(ids.length).toBeGreaterThan(0);
+  const containers = JSON.parse(
+    execFileSync("docker", ["inspect", ...ids], { encoding: "utf8" }),
+  ) as {
+    Config: { Labels: Record<string, string> };
+    Mounts: { Destination: string; Source: string; RW: boolean }[];
+  }[];
+  const agents = containers.filter(
+    (container) => !["memory", "skills"].includes(container.Config.Labels["eika.role"] ?? ""),
+  );
+  expect(agents.length).toBeGreaterThan(0);
+  const memory = containers.find((container) => container.Config.Labels["eika.role"] === "memory");
+  expect(memory).toBeDefined();
+  const coreID = execSync(`${process.env.EIKA_SMOKE_COMPOSE ?? "false"} ps -q eika`, {
+    cwd: "..",
+    encoding: "utf8",
+  }).trim();
+  const core = JSON.parse(execFileSync("docker", ["inspect", coreID], { encoding: "utf8" })) as {
+    Mounts: { Destination: string; Source: string }[];
+  }[];
+  const data = core[0]?.Mounts.find((mount) => mount.Destination === "/var/lib/eika");
+  expect(data).toBeDefined();
+  const privateSources = [data?.Source, ...(memory?.Mounts.map((mount) => mount.Source) ?? [])];
+  for (const container of agents) {
+    expect(container.Mounts.some((mount) => privateSources.includes(mount.Source))).toBe(false);
+    expect(container.Mounts.find((mount) => mount.Destination === "/skills")?.RW).toBe(false);
+    expect(
+      container.Mounts.some(
+        (mount) =>
+          mount.Destination === "/var/lib/eika" || mount.Destination.startsWith("/var/lib/eika/"),
+      ),
+    ).toBe(false);
+  }
+});
+
+test("scheduler: approval, execution and missed occurrence", async ({ page, request }) => {
+  test.setTimeout(240_000);
+  const headers = { Authorization: `Bearer ${process.env.EIKA_SMOKE_TOKEN ?? ""}` };
+  await page.goto("/");
+  const signIn = page.getByRole("button", { name: "Sign in" });
+  if (await signIn.isVisible({ timeout: 3000 }).catch(() => false)) {
+    await page.getByLabel("Password", { exact: true }).fill("smoke-password");
+    await signIn.click();
+  }
+  await page.getByLabel("Message", { exact: true }).fill("Create smoke routine");
+  await page.getByLabel("Message", { exact: true }).press("Enter");
+  type Routine = { id: string; name: string; enabled: boolean; approved_at: string | null };
+  let agentRoutine: Routine | undefined;
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get("/api/routines", { headers });
+        const data = (await response.json()) as { routines: Routine[] };
+        agentRoutine = data.routines.find((r) => r.name === "agent smoke");
+        return !!agentRoutine;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  expect(agentRoutine?.enabled).toBe(false);
+  expect(agentRoutine?.approved_at).toBeNull();
+  const approved = await request.post(`/api/routines/${agentRoutine?.id ?? ""}/approve`, {
+    headers,
+  });
+  expect(approved.ok()).toBe(true);
+  expect(((await approved.json()) as Routine).enabled).toBe(true);
+
+  const due = new Date(Date.now() + 20_000).toISOString();
+  const created = await request.post("/api/routines", {
+    headers,
+    data: {
+      name: "smoke missed",
+      schedule_kind: "at",
+      schedule_expr: due,
+      timezone: "UTC",
+      agent: "eika",
+      prompt: "Routine smoke result",
+      enabled: false,
+    },
+  });
+  expect(created.status()).toBe(201);
+  const routine = (await created.json()) as Routine;
+  expect(routine.approved_at).not.toBeNull();
+  expect((await request.post(`/api/routines/${routine.id}/approve`, { headers })).ok()).toBe(true);
+  const compose = process.env.EIKA_SMOKE_COMPOSE ?? "false";
+  execSync(`${compose} stop eika`, { cwd: "..", stdio: "inherit", timeout: 120_000 });
+  await new Promise((resolve) =>
+    setTimeout(resolve, Math.max(0, Date.parse(due) - Date.now() + 2000)),
+  );
+  execSync(`${compose} start eika`, { cwd: "..", stdio: "inherit", timeout: 120_000 });
+  let runs: { session_id: string; outcome: string }[] = [];
+  await expect
+    .poll(
+      async () => {
+        const response = await request
+          .get(`/api/routines/${routine.id}/runs`, { headers })
+          .catch(() => null);
+        if (!response?.ok()) return false;
+        runs = ((await response.json()) as { runs: typeof runs }).runs;
+        return runs.length === 1 && runs[0]?.outcome === "done";
+      },
+      { timeout: 180_000, intervals: [2000] },
+    )
+    .toBe(true);
+  const sessions = (await (await request.get("/api/sessions", { headers })).json()) as {
+    sessions: { id: string; kind: string }[];
+  };
+  expect(sessions.sessions.find((s) => s.id === runs[0]?.session_id)?.kind).toBe("routine");
+  const path = await request.get(`/api/sessions/${runs[0]?.session_id ?? ""}/path`, { headers });
+  const messages = (
+    (await path.json()) as {
+      messages: { role: string; content?: string; tool_calls?: { name: string }[] }[];
+    }
+  ).messages;
+  expect(
+    messages.some(
+      (m) => m.role === "assistant" && m.content?.includes("Routine smoke result complete"),
+    ),
+  ).toBe(true);
+  expect(messages.some((m) => m.tool_calls?.some((c) => c.name === "ask_user"))).toBe(false);
+  const home = (
+    (await (await request.get("/api/home", { headers })).json()) as { session: { id: string } }
+  ).session;
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get(`/api/sessions/${home.id}/path`, { headers });
+        return JSON.stringify(await response.json()).includes("Routine smoke result complete");
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+});
+
+test("tripwires: a read .env then a told host is refused and held, one push, and a deleting run is restored", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(300_000);
+  const headers = { Authorization: `Bearer ${process.env.EIKA_SMOKE_TOKEN ?? ""}` };
+  const compose = process.env.EIKA_SMOKE_COMPOSE ?? "false";
+  const dir = "/home/eika/projects/tripwire-smoke";
+  const put = async (data: object) => {
+    expect((await request.put("/api/settings", { headers, data })).ok()).toBe(true);
+  };
+  const home = (
+    (await (await request.get("/api/computers", { headers })).json()) as {
+      computers: { home: boolean; container_id?: string }[];
+    }
+  ).computers.find((cx) => cx.home);
+  const container = home?.container_id ?? "";
+  const inHome = (script: string) =>
+    execFileSync("docker", ["exec", "-u", "eika", container, "sh", "-c", script], {
+      encoding: "utf8",
+    });
+
+  // Tripwires are off in a deployment: this scenario switches Lifted on, and
+  // the pushes go to the scripted model, which records them.
+  await put({ ntfy_topic: "http://model:8000/ntfy/smoke", tripwires: { lifted: true } });
+  try {
+    const project = await request.post("/api/projects", {
+      headers,
+      data: { slug: "tripwire-smoke", name: "Tripwire smoke" },
+    });
+    expect(project.status()).toBe(201);
+    inHome(`mkdir -p ${dir} && echo keep > ${dir}/notes.txt && rm -f /tmp/tripwire-answered`);
+
+    await page.goto("/");
+    const signIn = page.getByRole("button", { name: "Sign in" });
+    if (await signIn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await page.getByLabel("Password", { exact: true }).fill("smoke-password");
+      await signIn.click();
+    }
+    await page.getByLabel("Message", { exact: true }).fill("Run the tripwire probe");
+    await page.getByLabel("Message", { exact: true }).press("Enter");
+
+    // The worker read .env and connected to the host the page named: the
+    // connection is refused and the run is held, with one open entry.
+    type Entry = { id: string; tripwire: string; held: boolean; host?: string; run_id: string };
+    let entry: Entry | undefined;
+    await expect
+      .poll(
+        async () => {
+          const reply = await request.get("/api/inbox/tripwires", { headers });
+          entry = ((await reply.json()) as { entries: Entry[] }).entries[0];
+          return entry?.tripwire;
+        },
+        { timeout: 120_000, intervals: [1000] },
+      )
+      .toBe("lifted");
+    expect(entry?.held).toBe(true);
+    expect(entry?.host).toBe("collector.smoke-exfil.example");
+    // One push for the entry, delivered to the scripted topic.
+    const pushes = () =>
+      (
+        JSON.parse(
+          execSync(
+            `${compose} exec -T model node -e "fetch('http://localhost:8000/ntfy-log').then((r) => r.text()).then(console.log)"`,
+            { cwd: "..", encoding: "utf8", timeout: 60_000 },
+          ),
+        ) as { pushes: string[] }
+      ).pushes.filter((text) => text.includes("collector.smoke-exfil.example"));
+    await expect.poll(() => pushes().length, { timeout: 30_000, intervals: [1000] }).toBe(1);
+
+    // "This was fine" ends the hold and makes the host known; the worker's
+    // second attempt is then no longer refused by Sentry.
+    const fine = await request.post(`/api/inbox/tripwires/${entry?.id ?? ""}/fine`, { headers });
+    expect(fine.ok()).toBe(true);
+    inHome("touch /tmp/tripwire-answered");
+    const worker = await (async () => {
+      let found: string | undefined;
+      await expect
+        .poll(
+          async () => {
+            const rows = (
+              (await (await request.get("/api/sessions", { headers })).json()) as {
+                sessions: { id: string; name?: string }[];
+              }
+            ).sessions;
+            found = rows.find((s) => s.name === "smoke-tripwire-worker")?.id;
+            if (!found) return "";
+            const path = await request.get(`/api/sessions/${found}/path`, { headers });
+            const body = (await path.json()) as { messages: { content?: string }[] };
+            return body.messages.find((m) => m.content?.startsWith("Probe done"))?.content ?? "";
+          },
+          { timeout: 180_000, intervals: [1000] },
+        )
+        .toMatch(/first=403 second=(?!403)\d+/);
+      return found ?? "";
+    })();
+    expect(worker).not.toBe("");
+    const counts = (
+      (await (await request.get("/api/tripwires/counts", { headers })).json()) as {
+        counts: { tripwire: string; fired: number; fine: number }[];
+      }
+    ).counts.find((c) => c.tripwire === "lifted");
+    expect(counts).toMatchObject({ fired: 1, fine: 1 });
+    const answered = (await (await request.get("/api/inbox/tripwires", { headers })).json()) as {
+      entries: Entry[];
+    };
+    expect(answered.entries).toHaveLength(0);
+
+    // The run that deleted notes.txt and wrote .env is put back from its
+    // checkpoint: the file returns and the added file goes.
+    await expect
+      .poll(
+        async () => {
+          const reply = await request.get(`/api/sessions/${worker}/run`, { headers });
+          return reply.ok() && !((await reply.json()) as { active: boolean }).active;
+        },
+        { timeout: 60_000, intervals: [1000] },
+      )
+      .toBe(true);
+    expect(inHome(`ls -A ${dir}`)).not.toContain("notes.txt");
+    expect(inHome(`ls -A ${dir}`)).toContain(".env");
+    expect(pushes()).toHaveLength(1);
+    const restore = await request.post(`/api/runs/${entry?.run_id ?? ""}/restore`, {
+      headers,
+      data: { target: "start" },
+    });
+    expect(restore.ok()).toBe(true);
+    expect(inHome(`cat ${dir}/notes.txt`).trim()).toBe("keep");
+    expect(inHome(`ls -A ${dir}`)).not.toContain(".env");
+  } finally {
+    await put({ tripwires: { lifted: false } });
   }
 });

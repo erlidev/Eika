@@ -217,6 +217,13 @@ export type SessionOutline = {
   nodes: Node[];
 };
 
+/** ImageSources is the body of GET /api/sessions/{id}/image-sources. */
+export type ImageSources = {
+  session_id: string;
+  /** sources is keyed by the hosts as sent; `model` is a host nothing named. */
+  sources: Record<string, "user" | "search" | "content" | "model">;
+};
+
 /** SessionEntries is a page of entries in write order. */
 export type SessionEntries = {
   session_id: string;

@@ -70,3 +70,31 @@ export type PostMessage = {
   mode?: MessageMode;
   model?: string;
 };
+
+/** RunCheckpoint is one commit of a run's project tree: start, end, or a restore's two. */
+export type RunCheckpoint = {
+  label: "start" | "end" | "before-restore" | "restore";
+  at: string;
+  files: number;
+  /** skipped is how many changed files were over 10 MB and left out. */
+  skipped: number;
+  took_ms: number;
+};
+
+/** RunCheckpoints is the body of GET /api/runs/{id}/checkpoints. */
+export type RunCheckpoints = {
+  checkpoints: RunCheckpoint[];
+  /** restorable says the run has a start checkpoint to restore to. */
+  restorable: boolean;
+  /** undoable says the run was restored and that restore can be undone. */
+  undoable: boolean;
+};
+
+/** RestoreTarget is what a restore goes back to: the run's start, or the tree before its last restore. */
+export type RestoreTarget = "start" | "undo";
+
+/** RestoreResult is the body of POST /api/runs/{id}/restore. */
+export type RestoreResult = {
+  /** files is how many paths the restore changed. */
+  files: number;
+};

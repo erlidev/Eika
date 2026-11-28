@@ -158,6 +158,16 @@ export function sessionRoutes(ctx: RouteContext): void {
       ...(eligible.length > limit ? { next_before: entries[0]?.id } : {}),
     });
   });
+  on("GET", "/api/sessions/{id}/image-sources", ({ params, query }) => {
+    const row = find(w.sessions, params[0], "session");
+    if ("status" in row) return row;
+    const hosts = query.getAll("host");
+    if (hosts.length > 50) return fail(400, "invalid_request", "at most 50 hosts");
+    return ok({
+      session_id: row.id,
+      sources: Object.fromEntries(hosts.map((h) => [h, w.imageSources[h] ?? "model"])),
+    });
+  });
   on("GET", "/api/sessions/{id}/outline", ({ params }) => {
     const row = find(w.sessions, params[0], "session");
     if ("status" in row) return row;

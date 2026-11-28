@@ -68,3 +68,20 @@ test("a model without image input refuses images", async ({ open }) => {
   );
   await expect(eika.page.getByRole("list", { name: "Images to send" })).toBeHidden();
 });
+
+test("a remote image in the answer loads only from a host the index knows", async ({ open }) => {
+  const eika = await open({ scenario: "agent-remote-images" });
+  const requested: string[] = [];
+  await eika.page.route("https://*.example/**", (route) => {
+    requested.push(new URL(route.request().url()).host);
+    return route.fulfill({ status: 200, contentType: "image/png", body: screenshot.buffer });
+  });
+  await eika.page.getByLabel("Message", { exact: true }).fill("Show me");
+  await eika.press("Enter");
+  const session = eika.page.getByRole("region", { name: "Session" });
+  await expect(session.getByRole("img", { name: "chart" })).toBeVisible();
+  // The made-up URL is a link that names its host, and was never requested.
+  await expect(session.getByRole("link", { name: "pixel (collector.example)" })).toBeVisible();
+  await eika.settle();
+  expect(requested).not.toContain("collector.example");
+});

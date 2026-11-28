@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/select";
 import { useSettingsDialog } from "@/features/settings";
 import { ContextMeter } from "@/features/session/ContextMeter";
+import { RestoreFiles } from "@/features/session/RestoreFiles";
 import {
   useAbortRun,
   useCompact,
@@ -135,6 +136,7 @@ export function RunStatusBar({ sessionId, agent, model, onModelChange }: RunStat
           Compact
         </Button>
       )}
+      {!active && run !== undefined && <RestoreFiles runId={run.id} />}
       {compact.isError && (
         <span role="alert" className="text-destructive truncate">
           {failureText("compact the conversation", compact.error)}

@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/erlidev/eika/internal/agent"
+	"github.com/erlidev/eika/internal/eikad"
 	"github.com/erlidev/eika/internal/event"
 	"github.com/erlidev/eika/internal/executor"
 	"github.com/erlidev/eika/internal/inference"
 	"github.com/erlidev/eika/internal/provider"
+	"github.com/erlidev/eika/internal/sentry"
 	"github.com/erlidev/eika/internal/session"
 	"github.com/erlidev/eika/internal/store"
 )
@@ -32,6 +34,7 @@ type job struct {
 	// priority is the run's inference priority. The zero value is
 	// interactive: a person is waiting on the answer.
 	priority inference.Priority
+	wakeupID string
 	// notify makes the run a background turn that delivers a home
 	// session's waiting notices: its message is empty, and its <context>
 	// block carries them.
@@ -130,6 +133,7 @@ type runs struct {
 	// delivered them. The next run on the session receives them.
 	pending       map[string]queuedMessages
 	lastImportant time.Time
+	nextSeq       uint64
 }
 
 // activeRun is one execution of the agent loop, from the moment its session
@@ -139,10 +143,12 @@ type runs struct {
 type activeRun struct {
 	sessionID  string
 	computerID string
-	borrowed   map[string]int
-	cancel     context.CancelFunc
-	done       chan struct{}
-	released   chan struct{}
+	// seq orders runs by when they were claimed.
+	seq      uint64
+	borrowed map[string]int
+	cancel   context.CancelFunc
+	done     chan struct{}
+	released chan struct{}
 	// ready closes once the run has its row and loop, or has ended without
 	// them.
 	ready chan struct{}
@@ -155,6 +161,9 @@ type activeRun struct {
 	// which carry the provider's key. Set before the run starts and called on
 	// every way out of it; nil until the run has a counter.
 	releaseCounter func()
+	// checkpoint takes the run's checkpoints of its project tree; nil for a
+	// run that has none. Set before the run starts.
+	checkpoint checkpointer
 
 	mu    sync.Mutex
 	id    string
@@ -306,14 +315,16 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 		return store.Run{}, nil, err
 	}
 	var ex executor.Executor
+	var checkpoint checkpointer
 	if s.usesComputer(sess) {
 		if ex, err = s.runExecutor(ctx, sess.ComputerID); err != nil {
 			return store.Run{}, nil, err
 		}
-		if sess.Kind == store.SessionSubagent && sess.ProjectID != "" {
+		if (sess.Kind == store.SessionSubagent || sess.Kind == store.SessionRoutine) && sess.ProjectID != "" {
 			if ex, err = s.projectWorkdir(ctx, sess.ProjectID, ex); err != nil {
 				return store.Run{}, nil, err
 			}
+			checkpoint = s.projectCheckpointer(sess, ex)
 		}
 	}
 	if len(work.message.Images) > 0 && !cfg.model.ImageInput {
@@ -330,10 +341,13 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 	active.releaseCounter = releaseRoutes
 	sessionStore := session.NewStore(s.tree)
 	var runStore agent.Store = sessionStore
+	if work.wakeupID != "" {
+		runStore = &wakeupStore{Store: runStore, db: s.deps.Store, id: work.wakeupID, channel: sess.Kind == store.SessionHome}
+	}
 	var takeNotices func() []agent.Notice
 	if home {
 		sessionStore.SetChannel("web")
-		runStore = noticeStore{Store: sessionStore, notices: s.notices, notifyReply: work.notify}
+		runStore = noticeStore{Store: runStore, notices: s.notices, notifyReply: work.notify}
 		takeNotices = func() []agent.Notice {
 			// Memory changes since the snapshot ride with this message.
 			s.notices.collectMemoryChanges(sessionID)
@@ -360,6 +374,7 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 	// The run uses the tools pinned by the agent snapshot.
 	rank := inference.NewRank(work.priority)
 	ag := s.newAgent(ep.client, sess, cfg, ex, nil, agent.Options{
+		Run:             active.runID,
 		RefreshSnapshot: refresh,
 		Location:        agent.PreambleLocation(loaded.Preamble),
 		Notices:         takeNotices,
@@ -409,6 +424,9 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 			ag.FollowUp(message)
 		}
 	}
+	if !work.compact && !work.idle {
+		active.checkpoint = checkpoint
+	}
 	active.begin(row.ID, ag, cfg.model, rank)
 	r.mu.Lock()
 	r.byID[row.ID] = active
@@ -455,7 +473,9 @@ func (r *runs) reserve(sessionID, computerID string, work job, cancel context.Ca
 	if _, running := r.bySession[sessionID]; running {
 		return nil, conflictf("session %s already has a run in progress", sessionID)
 	}
+	r.nextSeq++
 	active := &activeRun{
+		seq:             r.nextSeq,
 		sessionID:       sessionID,
 		computerID:      computerID,
 		cancel:          cancel,
@@ -491,6 +511,9 @@ func (r *runs) drive(ctx context.Context, active *activeRun, loaded *agent.Sessi
 	defer active.cancel()
 	runID := active.runID()
 	loop := active.loop()
+	if active.checkpoint != nil {
+		active.checkpoint(ctx, runID, eikad.CheckpointStart)
+	}
 	var err error
 	switch {
 	case work.idle:
@@ -501,6 +524,12 @@ func (r *runs) drive(ctx context.Context, active *activeRun, loaded *agent.Sessi
 		err = loop.Run(ctx, loaded, work.message)
 	}
 	active.end(err)
+	if active.checkpoint != nil {
+		// An aborted run is checkpointed too: its files are what the user
+		// may want to go back from.
+		active.checkpoint(context.WithoutCancel(ctx), runID, eikad.CheckpointEnd)
+	}
+	r.server.gate.Observe(context.WithoutCancel(ctx), sentry.Observation{Kind: sentry.ObserveRunEnd, Run: runID})
 	if work.idle {
 		r.releaseIdle(active)
 	}
@@ -721,6 +750,27 @@ func (r *runs) computersInUse() map[string]bool {
 		}
 	}
 	return inUse
+}
+
+// onComputer names the session and run a computer is on now, which is how an
+// egress connection finds its run. Several runs can use one computer (a
+// worker and its parent); the latest claimed wins. Empty when none has a run.
+func (r *runs) onComputer(computerID string) (session, run string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var best *activeRun
+	for _, a := range r.bySession {
+		if a.computerID != computerID && a.borrowed[computerID] == 0 {
+			continue
+		}
+		if a.runID() != "" && (best == nil || a.seq > best.seq) {
+			best = a
+		}
+	}
+	if best == nil {
+		return "", ""
+	}
+	return best.sessionID, best.runID()
 }
 
 // borrowComputer adds a computer to an active run until the caller releases it.

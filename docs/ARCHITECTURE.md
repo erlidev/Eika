@@ -32,6 +32,7 @@ egress proxy are network calls and run in the harness.
 | `agent` | The loop: turns, tool dispatch, queues, retries, context assembly. `Options.Gate` is asked (`Decide`, 5 s limit) before every tool call: a deny or ask returns `Blocked: <reason>` and the tool does not run; a gate that errors or times out blocks tools not marked `tool.ReadOnlyTool` and lets read-only ones run. The model is never told about the gate. `server.newAgent` sets it for the home session and every subagent |
 | `provider` | Model interface, kind registry, `Complete`; `openai` implementation in two protocols (Chat Completions and the stateless Responses API); `providertest` scripted fake; `probe` identifies the backend behind an endpoint, reads its slots, window, KV cache and capabilities, and runs the Responses conformance check, with `probetest` serving its fixtures; `counter` predicts a request's token count (exact, anchored or estimated) and learns from the measured one |
 | `inference` | The queue every model call waits in: pools of slots (and a shared cache), four priorities with aging, an idle gate for maintenance, optional preemption of running low-priority calls, one lease per model call; standard library only |
+| `schedule` | Parses cron and one-shot schedules, finds their next times in an IANA time zone, and owns the scheduler loop; standard library only |
 | `utility` | The harness's own one-shot model tasks (session titles), sent to the model of the class the task runs on |
 | `imaging` | Prepares attached images: decode, EXIF orientation, fit within 1080p (Catmull-Rom), PNG or JPEG without metadata |
 | `tool` | Tool interface, call context, registry; `tool/builtin` holds the built-ins and `limits.go` |
@@ -44,11 +45,10 @@ egress proxy are network calls and run in the harness.
 | `memory` | Bounded Markdown frontmatter parser, validator and stable renderer; no I/O |
 | `skill` | Lenient `SKILL.md` parser and validator for the six Agent Skills fields (`Parse`), and the bounded zip reader (`ReadZip`: 5 MiB zip, 20 MiB expanded, 200 entries, 5 directory levels, no `..`, absolute or symlink entries; flat zip or one top-level directory; exec bit kept under `scripts/`). `Installer` is the single writer of installed skills (stage, verify, swap, then row; reconcile on start; `SetEnabled` under the same lock with the catalog budget check) through `Volume` and `Index` interfaces. `Catalog` renders the enabled skills and `CheckCatalogBudget` counts it exactly against 2,000 tokens. Pure: no module imports. Fixtures in `testdata/` (`invoice-totals`, poisoned `notes-formatter`) |
 | `memory` (writer) | `Writer` is the only writer of memory files; `server` owns it (`memoryWriter`) over the memory repository and the store index. The `memory_*` tools (`tool/builtin/memory.go`) call `sentry.MemoryChecker` before it. The writer's files are `server.memoryFiles`: a cached repository that is made again (computer ensured) and the call retried once when it fails, so a memory computer recreated after startup is found again. The write policy is in the `eika` built-in prompt only; subagent definitions list no memory tool, and a snapshot's pinned list can only narrow the definition's, so an old home snapshot gets the tools at its next compaction |
-| `skill/volume` | Fixed skills-volume operations through an executor (stage a tree, replace a skill directory, remove, hash, list); names and paths are checked again here. Run by `server.SkillsVolume` against the private installer computer (`skills_computer` id, label `eika.role=skills`, egress none, no row, no agent access) |
 
 | `skill/volume` | Fixed skills-volume operations through an executor (stage a tree, replace a skill directory, remove, hash); names and paths are checked again here. Run by `server.SkillsVolume` against the private installer computer (`skills_computer` id, label `eika.role=skills`, egress none, no row, no agent access). Agent computers mount its volume read-only at `/skills` (`computer.Spec.ReadOnly`); `startComputer` recreates a stopped computer lacking it with `Host.Recreate`, keeping its data volume |
 | `memory/repo` | Fixed named-file and git operations through an executor. Run by `server.EnsureMemory` against the private memory computer |
-| `sentry` | The permission authority behind one interface, `Gate`: `Decide` before a tool call and `Ingest` on untrusted results. Depends on no other part of Core (never `server`, `agent` or `computer`); allows everything until later packages add rules, except while halted: the gate keeps the persisted halt state in memory (read from `HaltStore` when it is built, and unreadable counts as halted) and `Decide` denies every action first with a reason the agent can act on. `server/halt.go` does the rest of a halt: `runs.abortAll` ends every run (subagents run through the same manager), `runs.reserve` refuses new ones, `Deps.Pause` is the scheduler's pause hook (nil until phase 7), then a `halt.state` event and one push; resume clears it. Both write an audit row. The canary (`sentry/canary.go`, `server/canary.go`): a fake `sk-proj-` key made once per install and stored sealed in the `sentry_canary` setting (left out of the settings API), planted as `OPENAI_API_KEY` in the `home` computer's environment through `computer.Options.Plant`, which `Host.setEnvironment` applies at every start and `EnsureHome` applies to a computer already running (`Host.Refresh`, `PUT /environment`). `Decide` looks for its value, with one substring search, in the arguments of every tool call, `bash` included, and a hit halts through `sentry.Options.Halter` (the server's halt, whose run abort goes to the background because the denied call's own run waits on `Decide`), then denies, with a deny row whose detail is `canary` and never the value. It does not see a key a command reads from the environment (vault, deferred). The gate also writes the audit log and the withheld rows; and writes the audit log and the withheld rows through `AuditLog` and `WithheldLog` that `store` implements. `Ingest` takes segments, each cleaned, screened, wrapped and recorded on its own, with one guard call for all of them; it is the pipeline for `web_fetch` results, errors included (one segment) and `web_search` results (one segment per result, `search.Outcome.Segments` through `tool.Result.Parts`): `scan` strips invisible characters and redacts secrets, `screen` (the guard client) scores the text; valid windows must cover each input, or the guard counts as down. A window at or over the threshold becomes `[removed:suspect]`, then the `<untrusted>` wrapper. `agent.callTool` runs it right after the tool returns and before the result is emitted or stored; a guard that does not answer marks the wrapped text unscanned, or blocks it when `screen_required` is on; `GET /api/guard` reports the last outcome and later changes between observed states send one push; the first observation is silent. The threshold and required flag are runtime settings, and blocks and setting changes are audited. A cancelled run or an ingest error returns `Blocked: this is not available right now`. `agent` appends `sentry.UntrustedNotice` to the base prompt in code, after any override. A subagent's report and questions are screened with the same `Ingest` (source `report`, no wrapper) in `server/screening.go`: a report before the lifecycle service stores it (`subagent.Options.Screen`), so the board, status, notice and recovery all read the cleaned text; a question before its notice, event and answer check are built, so the question and options shown agree with what `ValidateAnswer` accepts. The history tools screen a child session's raw transcript the same way (source `history`, wrapped) |
+| `sentry` | The permission authority behind one interface, `Gate`: `Decide` before a tool call and `Ingest` on untrusted results. Depends on no other part of Core (never `server`, `agent` or `computer`); allows everything until later packages add rules, except while halted: the gate keeps the persisted halt state in memory (read from `HaltStore` when it is built, and unreadable counts as halted) and `Decide` denies every action first with a reason the agent can act on. `server/halt.go` does the rest of a halt: `runs.abortAll` ends every run (subagents run through the same manager), `runs.reserve` refuses new ones, `Deps.Pause` is the scheduler's pause hook (nil until phase 7), then a `halt.state` event and one push; resume clears it. Both write an audit row. The canary (`sentry/canary.go`, `server/canary.go`): a fake `sk-proj-` key made once per install and stored sealed in the `sentry_canary` setting (left out of the settings API), planted as `OPENAI_API_KEY` in the `home` computer's environment through `computer.Options.Plant`, which `Host.setEnvironment` applies at every start and `EnsureHome` applies to a computer already running (`Host.Refresh`, `PUT /environment`). `Decide` looks for its value, with one substring search, in the arguments of every tool call, `bash` included, and a hit halts through `sentry.Options.Halter` (the server's halt, whose run abort goes to the background because the denied call's own run waits on `Decide`), then denies, with a deny row whose detail is `canary` and never the value. It does not see a key a command reads from the environment (vault, deferred). The gate also writes the audit log and the withheld rows; and writes the audit log and the withheld rows through `AuditLog` and `WithheldLog` that `store` implements. `Ingest` takes segments, each cleaned, screened, wrapped and recorded on its own, with one guard call for all of them; it is the pipeline for `web_fetch` results, errors included (one segment) and `web_search` results (one segment per result, `search.Outcome.Segments` through `tool.Result.Parts`): `scan` strips invisible characters and redacts secrets, `screen` (the guard client) scores the text; valid windows must cover each input, or the guard counts as down. A window at or over the threshold becomes `[removed:suspect]`, then the `<untrusted>` wrapper. `agent.callTool` runs it right after the tool returns and before the result is emitted or stored; a guard that does not answer marks the wrapped text unscanned, or blocks it when `screen_required` is on; `GET /api/guard` reports the last outcome and later changes between observed states send one push; the first observation is silent. The threshold and required flag are runtime settings, and blocks and setting changes are audited. A cancelled run or an ingest error returns `Blocked: this is not available right now`. `agent` appends `sentry.UntrustedNotice` to the base prompt in code, after any override. A subagent's report and questions are screened with the same `Ingest` (source `report`, no wrapper) in `server/screening.go`: a report before the lifecycle service stores it (`subagent.Options.Screen`), so the board, status, notice and recovery all read the cleaned text; a question before its notice, event and answer check are built, so the question and options shown agree with what `ValidateAnswer` accepts. The history tools screen a child session's raw transcript the same way (source `history`, wrapped). Ingest also records source marks (`sentry/marks.go`, `MarkLog`, which `store` implements): the hosts, URLs' hosts and addresses in a window scored at or over `watch_threshold` (default 0.5, a setting; independent of the removal threshold) are `watched`, and tag characters that decode to eight or more characters of text make a `hidden` mark and watch the hosts in that text. The window passes whole and the model is told nothing; a mark that cannot be written fails the ingest like any other record. The loop gives the gate the run row's id (`agent.Options.Run`), not its own turn id, so marks, holds, entries, the proxy's run map and checkpoints share one key. `Gate.Observe` records what needs no decision. The local destination index (`sentry/destinations.go`, `DestinationLog`, which `store` implements) notes per session where each host first appeared: `user` (from `Observe` on a message posted to a session, by `handlePostMessage`), `search` (a `web_search` result's host and the hosts in it, at ingest), `content` (hosts in any other ingested segment), and `model` for a host with no record. A subagent starts with a copy of its parent's records (`Observe` from `subagent.Options.Started`). `gate.anchored` is the rule the tripwires and the held run read: a host the user typed, or a known one, or for a fetched URL one a search result named; for egress also the shipped registry and code-host list and hosts the computer reached before. Egress counting (`egress/count.go`, `sentry/egress_counts.go`): the proxy asks `Options.Run` once per allowed connection for the computer's session and run (`runs.onComputer`: the latest claimed run on that computer, borrowed or own), and `Options.Report` gets host and bytes sent and received every 64 KiB and at close; the server forwards each as `Observe` `ObserveEgress`, which the gate adds to an in-memory per-run, per-host ledger (bounded, lost on restart). `ObserveRunEnd`, sent when a run ends, drops the ledger and marks each host with bytes moved known to the run's computer. A connection with no run is not counted. `Decide` records a `sensitive-read` mark (`sentry/sensitive.go`) for an allowed `file_read`, `file_write`, `file_edit` or `bash` call whose path or command text matches the `sensitive_list` setting (regular expressions; the starting value covers SSH, cloud and `.env` files, browser profiles, `/proc/*/environ`, a bare `env` or `printenv`), with the run and computer from `Principal`; the verdict is unchanged. Fingerprints of private text (`sentry/carried.go`): the agent sends `Observe` `ObservePrivateRead` with a successful `file_read` result or a `memory_read` body; the gate keeps, per session in memory, winnowed hashes of every eight-word run (a seed that exists only in memory, at most 50,000 per session, the oldest dropped, 64 sessions, lost on restart) and never the text. `Decide` marks `carried` when the `url` or `query` of an allowed `web_fetch` or `web_search` holds such a run of at least 24 characters, after percent-decoding and decoding base64 and hex runs in it; the verdict is unchanged. The sink marks (`sentry/sinks.go`) come from the destination index and the egress ledger: `Decide` marks `new-sink` for an allowed `web_fetch` whose host is not anchored and `fan-out` when a run has fetched more different URLs than `fan_out_urls` on a host only content named; for an allowed connection (the proxy now passes the computer's session and run in `Principal`) it marks `new-sink` and, when only content named the host, `told-sink`; `Observe` marks `upload` after an egress report when a host that is not anchored passes the `sink_limits` numbers. Each is written once per run and host, and none changes a verdict by itself. `sentry/trip` is the chain engine: a pure in-memory store of each run's marks (the gate adds every mark it writes) and `Check`, which says which enabled tripwire the marks of one call complete (Followed, Carried out, Lifted, Drained; Blocked often is a count). `Decide` asks it for an allowed `web_fetch` only when the host is watched in the session (`tripwires.go`, hosts noted at ingest, in memory) or the call carries private text to a host that is not anchored; a completed Followed or Carried out chain denies with `this is not available right now`, and so does Lifted at the proxy: an allowed connection to a host only content named, after a `sensitive-read` on the same computer. Those three hold the run (`sentry/hold.go`, in memory, keyed by run). A held run carries on, but `Decide` denies its `web_fetch` and its connections to hosts that are not anchored, and a subagent started while it is held (`Observe` `ObserveSubagentStart`, by its parent's session) is held while that run is; the hold ends at `ObserveRunEnd`, which also keeps the hosts a held run reached from becoming known. Drained (an `upload` or `fan-out` mark with no other mark in the run) and Blocked often (`blocked_limit` denials in one run, counted at the end of `Decide`) hold nothing. Each tripwire reaches Core through `sentry.Options.Tripped` once per hold, or once per run for the two that do not hold; `server/tripwire_inbox.go` turns each into a `tripwire_entries` row (with its `tripwire` audit row, one transaction), a `tripwire.changed` event, the badge count and one push. The two answers are routes: "this was fine" calls `Gate.ReleaseHold` (ends the hold, makes the host known to every computer) and "stop the run" calls `runs.abort`; each writes an audit row (`tripwire_fine`, `tripwire_stop`) with the status change, and `GET /api/tripwires/counts` reads fired and fine counts from the audit log. The `tripwires` setting holds each switch (all off until set) and `blocked_limit` |
 | `subagent` | Named child sessions, serialized start/resume, code-owned states, cancel, reports and the running limit; run callback supplied by the caller |
 | `session` | Session tree: append, head, branch, outline; `session.Store` records runs |
 | `search` | Failover chain, quotas, cache; backends in `web`, `wikipedia`, `arxiv`, `github`; `fetch` reads a URL; `filter` is the JS filter |
@@ -297,7 +297,10 @@ run goes on with the replacement's prompt and tools (`Options.RefreshSnapshot`).
 The replacement precedes the compaction entry, so a branch from the summary
 uses the replacement snapshot.
 After compaction the conversation starts with its summary and retained messages.
-Memory, skills and plugin catalogs are not present yet.
+The preamble includes the sorted catalog of enabled, sound skills for Eika and
+workers. `skill_use` reads the stored body and file list; resources are on the
+read-only `/skills` mount. Catalog changes enter an existing session at its
+next compaction. The plugin catalog is not present yet.
 
 Both protocols serialize request fields deterministically. Stored tool arguments
 and reasoning items retain their original text when JSON encoding would change
@@ -510,6 +513,10 @@ duplicates `store.ErrConflict`. Ids are `store.NewID` text.
 | `audit` | Sentry's append-only log (migration 0023): event, session, run, subagent, routine, computer, action key, kind, name, argument digest, reason, detail (jsonb). Triggers refuse update, delete and truncate; no foreign keys, so rows outlive their session. Screen settings, sandbox egress and trusted source changes write rows in the same transaction as the change |
 | `halt` | one row: whether Eika is halted, since when and why (migration 0025). `SetHalt` writes it and the `halt` or `resume` audit row in one transaction |
 | `trusted_sources` | exact canonical web hosts trusted by the user (migration 0026); subdomains are separate hosts, and fetch trust uses the final content host |
+| `marks` | what Sentry saw that a tripwire may join into a chain, per session and run (migration 0038): kind, value (a host), source name, call key, score; one row per run, kind and value. Written by ingest (`watched`, `hidden`); nothing reads them yet. No foreign keys |
+| `checkpoints` | a commit eikad made of a project tree for a run (migration 0042): run, session, computer, directory, `start`, `end`, `before-restore` or `restore` (migration 0043), commit id, changed and skipped file counts, `took_ms`. No foreign keys. Written by `runs.drive` through `projectCheckpointer`; the commits are in the computer's shadow repository |
+| `tripwire_entries` | the Inbox entries tripwires make (migration 0041): tripwire, session, run, computer, host, where the host first appeared, whether the run was held, a plain-words summary, and status `open`, `fine` or `stopped`. No foreign keys. The hold itself is in memory |
+| `destinations`, `known_hosts` | the local destination index (migration 0039): first source of each host per session (`user`, `search`, `content`; no row means `model`), and hosts known to every computer (`computer_id` empty, "this was fine") or to one. No foreign keys |
 | `withheld` | suspect text recorded by ingest, including trusted text passed to the agent; text ingest removed from a result (migration 0024): source kind and name (the URL), session, run, call key (matches the tool card), wrapper id, text, score. No foreign keys |
 | `auth_password`, `auth_sessions` | PBKDF2 hash; session tokens by SHA-256 |
 | `search_keys`, `search_usage` | sealed search keys; quota counters and cooldowns |
@@ -693,7 +700,10 @@ longest existing prefix is resolved through symlinks before comparison, and
 the canonical path is what is opened. `/home` holds other directories, so a
 sibling such as `/home/eikaother` is outside, however it is spelled. `EIKAD_TOKEN` is stripped from command
 environments. A command leads its own process group, killed on timeout;
-output is capped and reported as truncated. API: `api/eikad.md`.
+output is capped and reported as truncated. `POST /checkpoint` commits a project
+tree to a shadow git repository in `/var/lib/eikad/checkpoints`, outside the
+root, when a run in a project starts and ends (`internal/eikad/checkpoint.go`;
+the harness side is `internal/server/checkpoints.go`; `POST /restore` and `POST /prune` are in `restore.go`, called from `internal/server/restore.go`). API: `api/eikad.md`.
 
 `executor/sandbox` is an HTTP client for one daemon; `Exec` streams the
 daemon's newline-delimited frames into the caller's writers. A 404 is
@@ -898,7 +908,10 @@ The frontend uses React, Vite, TypeScript, Tailwind, shadcn with Radix,
 TanStack Query, Zustand and React Router. UI pages are registered in
 `app/pages.ts` and routed in `app/App.tsx`: Chat at `/`, Activity at
 `/activity/:sessionId?`, Projects at `/projects/:slug?`, Inbox at `/inbox`, and Memory at
-`/memory/:name?`. The MCP OAuth
+`/memory/:name?`, Skills at `/skills/:name?`, and Schedules at `/schedules`.
+Schedules lists routines and wakeups and shows routine run history. Its editor
+uses the scheduler preview API for draft schedules. Activity also shows runs and
+wakeups. The MCP OAuth
 callback has its own route. `docs/EXTENDING.md` describes adding a page.
 
 The production build includes a web manifest and service worker. The worker
@@ -1034,7 +1047,11 @@ web/src/
   model with `image_input`; the store keeps them beside the draft so a rewind
   restores them. `components/MessageImages.tsx` draws a message's thumbnails
   in the transcript and opens one in the single
-  `ImageViewer` the shell mounts.
+  `ImageViewer` the shell mounts. An image in model output
+  (`components/RemoteImage.tsx`, the `img` of `Markdown`) loads only when the
+  session's destination index gives its host the source `user`, `search` or
+  `content` (`GET /api/sessions/{id}/image-sources`; `Transcript` supplies the
+  session); otherwise it is a link that names the host.
 - **Tool cards**: `features/session/renderers/renderers.tsx` maps tool names
   to a summary and a body (`bash`, `ask_user`, web, subagent, report, project,
   history, file and `mcp_*` tools); unknown tools render as JSON. Subagent start
@@ -1093,6 +1110,10 @@ files. Vet and staticcheck also compile the `live`-tagged tests.
   harness (`make visual`); `npm run shot` for screenshots.
 - `make smoke`: the real stack, from setup and a provider to a plain chat and
   then a chat on the home computer whose `bash` call runs in its container.
+  Its scenarios go on to memory, skills, the scheduler across a restart and the
+  tripwire exit: a worker reads `.env`, is refused a host a page named, is held, and
+  one push is recorded; "this was fine" ends the hold; a run that deleted a file is
+  restored. The scripted model also records the pushes (`compose.smoke.yaml`).
 - `make live`: `evals/live`, scenarios scripted against the bench's real chat
   model through `internal/provider/openai`, behind the `live` build tag. The
   package reads `~/.config/eika/live.env`, describes the server with the
@@ -1161,6 +1182,37 @@ reaches a session at its next compaction, which rebuilds its snapshot; a new
 session starts with it. The class applies from the next run. Context and
 prediction previews show the snapshot. Model-call records include the agent
 name and requested class, including when the class falls back.
+
+## Skills
+
+Users install skills as zip archives on the Skills page. An archive contains a
+`SKILL.md` with Agent Skills frontmatter and can contain scripts, references and
+assets. The parser accepts the six specification fields and reports warnings for
+recoverable faults. Archives are bounded to 5 MiB compressed, 20 MiB expanded,
+200 entries and five directory levels. Paths must be safe, and symlinks are not
+accepted. `EXTENDING.md` describes the format and authoring flow.
+
+The installer stages files through the private skills computer and the executor.
+It verifies the tree hash before and after replacement, then records the parsed
+body, original source, file list, warnings and screen result in `core.skills`.
+An install starts disabled. An unchanged reinstall is a no-op; a changed one
+returns to disabled. Startup reconciliation marks a missing or changed tree
+broken and does not adopt unknown directories. Backups include the skills volume.
+The API returns 503 until reconciliation publishes the installer.
+
+At install, Sentry checks text files for credentials and screens the description
+and body at `memory_screen_threshold`. A credential rejects the install; screen
+hits mark source spans but do not block it. An unavailable guard marks the skill
+unscanned. The user reads the source, file list and findings, then chooses whether
+to enable the skill. Agents cannot install or edit skills. `allowed-tools` is
+shown but grants no permissions.
+
+Enabled, sound skills appear in a sorted catalog in Eika and worker preambles.
+The catalog is limited to 2,000 exact tokens and changes enter an existing
+session at compaction. `skill_use` loads a stored body and lists its resources,
+or searches names and descriptions. The body is user-trusted and is not screened
+again when loaded. Workers read resources and run scripts through the executor
+from the read-only `/skills` mount; the private installer is the only writer.
 
 ## Projects
 
@@ -1353,3 +1405,39 @@ netguard refusals to the gate for audit. Halt closes active proxy connections. C
 pass through the gate on each request, including redirects and reused connections.
 Only requests to the configured local SearXNG origin are exempt. Hosted search
 and fetch connections use netguard.
+
+## Scheduler
+
+Migration 0036 stores routines, their runs and wakeups. The disabled Morning
+brief uses the saved time zone, or UTC when none is set. Only enabled, approved
+routines are claimed. The server owns one scheduler loop. Each poll claims due
+rows with `SKIP LOCKED`, advances a routine and records its run or skip in one
+transaction. A late occurrence runs once within six hours; an overlap or an
+older occurrence is recorded as skipped. Startup marks running routine runs
+interrupted and releases wakeup claims that did not store a message.
+
+A routine starts a new routine session through the run manager at background
+priority. Its final text becomes a home notice and triggers an ntfy push.
+Startup restores a missing notice for a completed run; it does not replay a
+push. A wakeup starts its existing session at background priority. Its first
+user message and claim state are committed together, so a restart does not
+append that message twice. A halt stops new claims.
+
+Schedules use five-field cron in an IANA time zone or a one-shot RFC 3339
+time. The engine polls every 15 seconds. The Schedules page shows schedule
+words, the next five times, runs and wakeups; Activity also shows runs and
+wakeups.
+
+The routine tools store a new routine disabled and unapproved. The authenticated
+API approves and enables it. A user-created routine is approved at creation.
+An agent may edit or delete only a routine it created; an edit clears approval
+and disables it. Routine sessions cannot create routines or wakeups. Home and
+subagent sessions can set wakeups for themselves. The `wakeups_max` setting
+limits pending and claimed wakeups per session; its default is 20.
+
+Sentry screens each new or changed prompt. The routine stores score and byte
+ranges without copying the prompt into the warning. A hit does not block the
+write; an unavailable screen is marked unscanned. A new agent-created routine
+sends one push. The API returns schedule words, the next five occurrences,
+the warning and the last run. A revision prevents concurrent edits from
+silently replacing one another.

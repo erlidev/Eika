@@ -22,6 +22,7 @@ import type {
   GlobalInstructions,
   Halt,
   GuardHealth,
+  ImageSources,
   HaltRequest,
   MCPPromptResult,
   MCPServer,
@@ -41,6 +42,9 @@ import type {
   Provider,
   Providers,
   Run,
+  RunCheckpoints,
+  RestoreResult,
+  RestoreTarget,
   RunStatus,
   SearchKey,
   SearchOutcome,
@@ -63,6 +67,9 @@ import type {
   InboxCount,
   InboxListQuery,
   InboxPage,
+  TripwireCounts,
+  TripwireEntries,
+  TripwireEntry,
   Memory,
   MemoryListQuery,
   MemoryPage,
@@ -153,6 +160,18 @@ export function getSessionOutline(id: string, signal?: AbortSignal): Promise<Ses
   return request<SessionOutline>(`/api/sessions/${encodeURIComponent(id)}/outline`, { signal });
 }
 
+/** getImageSources says where each host first appeared in a session. */
+export function getImageSources(
+  id: string,
+  hosts: string[],
+  signal?: AbortSignal,
+): Promise<ImageSources> {
+  const query = hosts.map((h) => `host=${encodeURIComponent(h)}`).join("&");
+  return request<ImageSources>(`/api/sessions/${encodeURIComponent(id)}/image-sources?${query}`, {
+    signal,
+  });
+}
+
 /** setSessionHead moves the head so the next run continues from an entry. */
 export function setSessionHead(id: string, entryId: string): Promise<Session> {
   return request<Session>(`/api/sessions/${encodeURIComponent(id)}/head`, {
@@ -188,6 +207,19 @@ export function compactSession(id: string, input: CompactRequest): Promise<Run> 
 /** cancelSubagent stops a subagent's assignment and returns it as it ended. */
 export function cancelSubagent(id: string): Promise<Session> {
   return request<Session>(`/api/sessions/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+}
+
+/** runCheckpoints lists the commits of a run's project tree, and whether it can be restored. */
+export function runCheckpoints(id: string, signal?: AbortSignal): Promise<RunCheckpoints> {
+  return request<RunCheckpoints>(`/api/runs/${encodeURIComponent(id)}/checkpoints`, { signal });
+}
+
+/** restoreRun puts the run's project tree back as it was when the run started. 409: the run is going. */
+export function restoreRun(id: string, target: RestoreTarget): Promise<RestoreResult> {
+  return request<RestoreResult>(`/api/runs/${encodeURIComponent(id)}/restore`, {
+    method: "POST",
+    body: { target },
+  });
 }
 
 /** abortRun cancels a run and waits for it to stop. */
@@ -631,6 +663,23 @@ export function rejectMemory(name: string, input: RejectMemoryRequest): Promise<
   return request<Memory>(`/api/inbox/memories/${encodeURIComponent(name)}/reject`, {
     method: "POST",
     body: input,
+  });
+}
+
+/** listInboxTripwires lists the tripwire entries nobody has answered, newest first. */
+export function listInboxTripwires(signal?: AbortSignal): Promise<TripwireEntries> {
+  return request<TripwireEntries>("/api/inbox/tripwires", { signal });
+}
+
+/** getTripwireCounts reads how often each tripwire fired and was answered "this was fine". */
+export function getTripwireCounts(signal?: AbortSignal): Promise<TripwireCounts> {
+  return request<TripwireCounts>("/api/tripwires/counts", { signal });
+}
+
+/** answerTripwire answers an entry: "fine" ends the hold, "stop" aborts the run (or just closes the entry when it ended). 409: answered already. */
+export function answerTripwire(id: string, answer: "fine" | "stop"): Promise<TripwireEntry> {
+  return request<TripwireEntry>(`/api/inbox/tripwires/${encodeURIComponent(id)}/${answer}`, {
+    method: "POST",
   });
 }
 

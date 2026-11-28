@@ -27,6 +27,9 @@
     "DELETE /api/providers/{id}": {
       "status": 204
     },
+    "DELETE /api/routines/{id}": {
+      "status": 204
+    },
     "DELETE /api/sessions/{id}": {
       "status": 204
     },
@@ -34,6 +37,9 @@
       "status": 204
     },
     "DELETE /api/trusted-sources/{host}": {
+      "status": 204
+    },
+    "DELETE /api/wakeups/{id}": {
       "status": 204
     },
     "GET /api/agents": {
@@ -567,6 +573,38 @@
         "optional": [
           "next_cursor"
         ]
+      }
+    },
+    "GET /api/inbox/tripwires": {
+      "status": 200,
+      "response": {
+        "object": {
+          "entries": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "answered_at": "string",
+                  "at": "string",
+                  "held": "boolean",
+                  "host": "string",
+                  "id": "string",
+                  "run_id": "string",
+                  "running": "boolean",
+                  "session_id": "string",
+                  "source": "string",
+                  "status": "string",
+                  "summary": "string",
+                  "tripwire": "string"
+                },
+                "optional": [
+                  "answered_at",
+                  "host",
+                  "source"
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "GET /api/inference": {
@@ -1260,6 +1298,176 @@
               }
             }
           }
+        }
+      }
+    },
+    "GET /api/routines": {
+      "status": 200,
+      "response": {
+        "object": {
+          "routines": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "agent": "string",
+                  "approved_at": {
+                    "nullable": "string"
+                  },
+                  "created_by": "string",
+                  "description": "string",
+                  "enabled": "boolean",
+                  "grace_seconds": "number",
+                  "id": "string",
+                  "last_outcome": "string",
+                  "last_reason": "string",
+                  "last_run_at": {
+                    "nullable": "string"
+                  },
+                  "max_runtime_seconds": "number",
+                  "missed": "string",
+                  "name": "string",
+                  "next_five": {
+                    "nullable": {
+                      "array": "string"
+                    }
+                  },
+                  "next_run_at": {
+                    "nullable": "string"
+                  },
+                  "project_id": "string",
+                  "prompt": "string",
+                  "schedule_expr": "string",
+                  "schedule_kind": "string",
+                  "schedule_words": "string",
+                  "timezone": "string",
+                  "warning": {
+                    "object": {
+                      "max_score": "number",
+                      "spans": {
+                        "nullable": {
+                          "array": {
+                            "object": {
+                              "end": "number",
+                              "score": "number",
+                              "start": "number"
+                            }
+                          }
+                        }
+                      },
+                      "unscanned": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "GET /api/routines/{id}": {
+      "status": 200,
+      "response": {
+        "object": {
+          "agent": "string",
+          "approved_at": {
+            "nullable": "string"
+          },
+          "created_by": "string",
+          "description": "string",
+          "enabled": "boolean",
+          "grace_seconds": "number",
+          "id": "string",
+          "last_outcome": "string",
+          "last_reason": "string",
+          "last_run_at": {
+            "nullable": "string"
+          },
+          "max_runtime_seconds": "number",
+          "missed": "string",
+          "name": "string",
+          "next_five": {
+            "nullable": {
+              "array": "string"
+            }
+          },
+          "next_run_at": {
+            "nullable": "string"
+          },
+          "project_id": "string",
+          "prompt": "string",
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "schedule_words": "string",
+          "timezone": "string",
+          "warning": {
+            "object": {
+              "max_score": "number",
+              "spans": {
+                "nullable": {
+                  "array": {
+                    "object": {
+                      "end": "number",
+                      "score": "number",
+                      "start": "number"
+                    }
+                  }
+                }
+              },
+              "unscanned": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "GET /api/routines/{id}/runs": {
+      "status": 200,
+      "response": {
+        "object": {
+          "runs": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "duration_ms": {
+                    "nullable": "number"
+                  },
+                  "finished_at": {
+                    "nullable": "string"
+                  },
+                  "id": "string",
+                  "outcome": "string",
+                  "reason": "string",
+                  "scheduled_at": "string",
+                  "session_id": "string",
+                  "started_at": "string",
+                  "tokens": {
+                    "nullable": "number"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "GET /api/runs/{id}/checkpoints": {
+      "status": 200,
+      "response": {
+        "object": {
+          "checkpoints": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "at": "string",
+                  "files": "number",
+                  "label": "string",
+                  "skipped": "number",
+                  "took_ms": "number"
+                }
+              }
+            }
+          },
+          "restorable": "boolean",
+          "undoable": "boolean"
         }
       }
     },
@@ -2646,6 +2854,19 @@
         ]
       }
     },
+    "GET /api/sessions/{id}/image-sources": {
+      "status": 200,
+      "response": {
+        "object": {
+          "session_id": "string",
+          "sources": {
+            "nullable": {
+              "map": "string"
+            }
+          }
+        }
+      }
+    },
     "GET /api/sessions/{id}/outline": {
       "status": 200,
       "response": {
@@ -3208,7 +3429,32 @@
                   "array": "string"
                 }
               },
-              "subagent_max_running": "number"
+              "sensitive_list": {
+                "nullable": {
+                  "array": "string"
+                }
+              },
+              "sink_limits": {
+                "object": {
+                  "fan_out_urls": "number",
+                  "upload_bytes": "number",
+                  "upload_ratio": "number",
+                  "upload_ratio_bytes": "number"
+                }
+              },
+              "subagent_max_running": "number",
+              "tripwires": {
+                "object": {
+                  "blocked_limit": "number",
+                  "blocked_often": "boolean",
+                  "carried_out": "boolean",
+                  "drained": "boolean",
+                  "followed": "boolean",
+                  "lifted": "boolean"
+                }
+              },
+              "wakeups_max": "number",
+              "watch_threshold": "number"
             }
           },
           "settings": {
@@ -3295,6 +3541,7 @@
             }
           },
           "sha": "string",
+          "source": "string",
           "warnings": {
             "nullable": {
               "array": "string"
@@ -3357,6 +3604,24 @@
         }
       }
     },
+    "GET /api/tripwires/counts": {
+      "status": 200,
+      "response": {
+        "object": {
+          "counts": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "fine": "number",
+                  "fired": "number",
+                  "tripwire": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "GET /api/trusted-sources": {
       "status": 200,
       "response": {
@@ -3364,6 +3629,27 @@
           "hosts": {
             "nullable": {
               "array": "string"
+            }
+          }
+        }
+      }
+    },
+    "GET /api/wakeups": {
+      "status": 200,
+      "response": {
+        "object": {
+          "wakeups": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "agent": "string",
+                  "due_at": "string",
+                  "id": "string",
+                  "note": "string",
+                  "session_id": "string",
+                  "state": "string"
+                }
+              }
             }
           }
         }
@@ -3703,6 +3989,77 @@
         ]
       }
     },
+    "PATCH /api/routines/{id}": {
+      "status": 200,
+      "request": {
+        "object": {
+          "agent": "string",
+          "description": "string",
+          "enabled": "boolean",
+          "grace_seconds": "number",
+          "max_runtime_seconds": "number",
+          "missed": "string",
+          "name": "string",
+          "project_id": "string",
+          "prompt": "string",
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "timezone": "string"
+        }
+      },
+      "response": {
+        "object": {
+          "agent": "string",
+          "approved_at": {
+            "nullable": "string"
+          },
+          "created_by": "string",
+          "description": "string",
+          "enabled": "boolean",
+          "grace_seconds": "number",
+          "id": "string",
+          "last_outcome": "string",
+          "last_reason": "string",
+          "last_run_at": {
+            "nullable": "string"
+          },
+          "max_runtime_seconds": "number",
+          "missed": "string",
+          "name": "string",
+          "next_five": {
+            "nullable": {
+              "array": "string"
+            }
+          },
+          "next_run_at": {
+            "nullable": "string"
+          },
+          "project_id": "string",
+          "prompt": "string",
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "schedule_words": "string",
+          "timezone": "string",
+          "warning": {
+            "object": {
+              "max_score": "number",
+              "spans": {
+                "nullable": {
+                  "array": {
+                    "object": {
+                      "end": "number",
+                      "score": "number",
+                      "start": "number"
+                    }
+                  }
+                }
+              },
+              "unscanned": "boolean"
+            }
+          }
+        }
+      }
+    },
     "PATCH /api/sessions/{id}": {
       "status": 200,
       "request": {
@@ -3931,6 +4288,54 @@
         "optional": [
           "archive_reason",
           "screen"
+        ]
+      }
+    },
+    "POST /api/inbox/tripwires/{id}/fine": {
+      "status": 200,
+      "response": {
+        "object": {
+          "answered_at": "string",
+          "at": "string",
+          "held": "boolean",
+          "host": "string",
+          "id": "string",
+          "run_id": "string",
+          "running": "boolean",
+          "session_id": "string",
+          "source": "string",
+          "status": "string",
+          "summary": "string",
+          "tripwire": "string"
+        },
+        "optional": [
+          "answered_at",
+          "host",
+          "source"
+        ]
+      }
+    },
+    "POST /api/inbox/tripwires/{id}/stop": {
+      "status": 200,
+      "response": {
+        "object": {
+          "answered_at": "string",
+          "at": "string",
+          "held": "boolean",
+          "host": "string",
+          "id": "string",
+          "run_id": "string",
+          "running": "boolean",
+          "session_id": "string",
+          "source": "string",
+          "status": "string",
+          "summary": "string",
+          "tripwire": "string"
+        },
+        "optional": [
+          "answered_at",
+          "host",
+          "source"
         ]
       }
     },
@@ -4936,6 +5341,207 @@
         }
       }
     },
+    "POST /api/routines": {
+      "status": 201,
+      "request": {
+        "object": {
+          "agent": "string",
+          "description": "string",
+          "enabled": "boolean",
+          "grace_seconds": "number",
+          "max_runtime_seconds": "number",
+          "missed": "string",
+          "name": "string",
+          "project_id": "string",
+          "prompt": "string",
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "timezone": "string"
+        }
+      },
+      "response": {
+        "object": {
+          "agent": "string",
+          "approved_at": {
+            "nullable": "string"
+          },
+          "created_by": "string",
+          "description": "string",
+          "enabled": "boolean",
+          "grace_seconds": "number",
+          "id": "string",
+          "last_outcome": "string",
+          "last_reason": "string",
+          "last_run_at": {
+            "nullable": "string"
+          },
+          "max_runtime_seconds": "number",
+          "missed": "string",
+          "name": "string",
+          "next_five": {
+            "nullable": {
+              "array": "string"
+            }
+          },
+          "next_run_at": {
+            "nullable": "string"
+          },
+          "project_id": "string",
+          "prompt": "string",
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "schedule_words": "string",
+          "timezone": "string",
+          "warning": {
+            "object": {
+              "max_score": "number",
+              "spans": {
+                "nullable": {
+                  "array": {
+                    "object": {
+                      "end": "number",
+                      "score": "number",
+                      "start": "number"
+                    }
+                  }
+                }
+              },
+              "unscanned": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "POST /api/routines/preview": {
+      "status": 200,
+      "request": {
+        "object": {
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "timezone": "string"
+        }
+      },
+      "response": {
+        "object": {
+          "next_five": {
+            "nullable": {
+              "array": "string"
+            }
+          },
+          "schedule_words": "string"
+        }
+      }
+    },
+    "POST /api/routines/{id}/approve": {
+      "status": 200,
+      "response": {
+        "object": {
+          "agent": "string",
+          "approved_at": {
+            "nullable": "string"
+          },
+          "created_by": "string",
+          "description": "string",
+          "enabled": "boolean",
+          "grace_seconds": "number",
+          "id": "string",
+          "last_outcome": "string",
+          "last_reason": "string",
+          "last_run_at": {
+            "nullable": "string"
+          },
+          "max_runtime_seconds": "number",
+          "missed": "string",
+          "name": "string",
+          "next_five": {
+            "nullable": {
+              "array": "string"
+            }
+          },
+          "next_run_at": {
+            "nullable": "string"
+          },
+          "project_id": "string",
+          "prompt": "string",
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "schedule_words": "string",
+          "timezone": "string",
+          "warning": {
+            "object": {
+              "max_score": "number",
+              "spans": {
+                "nullable": {
+                  "array": {
+                    "object": {
+                      "end": "number",
+                      "score": "number",
+                      "start": "number"
+                    }
+                  }
+                }
+              },
+              "unscanned": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "POST /api/routines/{id}/disable": {
+      "status": 200,
+      "response": {
+        "object": {
+          "agent": "string",
+          "approved_at": {
+            "nullable": "string"
+          },
+          "created_by": "string",
+          "description": "string",
+          "enabled": "boolean",
+          "grace_seconds": "number",
+          "id": "string",
+          "last_outcome": "string",
+          "last_reason": "string",
+          "last_run_at": {
+            "nullable": "string"
+          },
+          "max_runtime_seconds": "number",
+          "missed": "string",
+          "name": "string",
+          "next_five": {
+            "nullable": {
+              "array": "string"
+            }
+          },
+          "next_run_at": {
+            "nullable": "string"
+          },
+          "project_id": "string",
+          "prompt": "string",
+          "schedule_expr": "string",
+          "schedule_kind": "string",
+          "schedule_words": "string",
+          "timezone": "string",
+          "warning": {
+            "object": {
+              "max_score": "number",
+              "spans": {
+                "nullable": {
+                  "array": {
+                    "object": {
+                      "end": "number",
+                      "score": "number",
+                      "start": "number"
+                    }
+                  }
+                }
+              },
+              "unscanned": "boolean"
+            }
+          }
+        }
+      }
+    },
     "POST /api/runs/{id}/abort": {
       "status": 200,
       "response": {
@@ -4951,6 +5557,19 @@
           "error",
           "finished_at"
         ]
+      }
+    },
+    "POST /api/runs/{id}/restore": {
+      "status": 200,
+      "request": {
+        "object": {
+          "target": "string"
+        }
+      },
+      "response": {
+        "object": {
+          "files": "number"
+        }
       }
     },
     "POST /api/search": {
@@ -5204,6 +5823,7 @@
                 }
               },
               "sha": "string",
+              "source": "string",
               "warnings": {
                 "nullable": {
                   "array": "string"
@@ -5265,6 +5885,7 @@
             }
           },
           "sha": "string",
+          "source": "string",
           "warnings": {
             "nullable": {
               "array": "string"
@@ -5323,6 +5944,7 @@
             }
           },
           "sha": "string",
+          "source": "string",
           "warnings": {
             "nullable": {
               "array": "string"
@@ -5564,7 +6186,32 @@
                   "array": "string"
                 }
               },
-              "subagent_max_running": "number"
+              "sensitive_list": {
+                "nullable": {
+                  "array": "string"
+                }
+              },
+              "sink_limits": {
+                "object": {
+                  "fan_out_urls": "number",
+                  "upload_bytes": "number",
+                  "upload_ratio": "number",
+                  "upload_ratio_bytes": "number"
+                }
+              },
+              "subagent_max_running": "number",
+              "tripwires": {
+                "object": {
+                  "blocked_limit": "number",
+                  "blocked_often": "boolean",
+                  "carried_out": "boolean",
+                  "drained": "boolean",
+                  "followed": "boolean",
+                  "lifted": "boolean"
+                }
+              },
+              "wakeups_max": "number",
+              "watch_threshold": "number"
             }
           },
           "settings": {
@@ -5824,6 +6471,12 @@
         "details",
         "removed"
       ]
+    },
+    "tripwire.changed": {
+      "object": {
+        "id": "string",
+        "status": "string"
+      }
     },
     "turn.end": {
       "object": {

@@ -629,3 +629,29 @@ describe("skills", () => {
     expect(mock.contractBreaks).toEqual([]);
   });
 });
+
+describe("schedules", () => {
+  it("previews a draft without creating a routine", async () => {
+    const mock = open("schedules");
+    const before = mock.world.routines.length;
+    const preview = await call(mock, "POST", "/api/routines/preview", {
+      schedule_kind: "cron",
+      schedule_expr: "0 8 * * *",
+      timezone: "UTC",
+    });
+    expect(preview.status).toBe(200);
+    expect((preview.body as { next_five: string[] }).next_five).toHaveLength(5);
+    expect(mock.world.routines).toHaveLength(before);
+    expect((await call(mock, "POST", "/api/routines/preview", {})).status).toBe(400);
+  });
+
+  it("keeps run history and cancels a pending wakeup", async () => {
+    const mock = open("schedules");
+    const history = await call(mock, "GET", "/api/routines/routine-brief/runs");
+    expect((history.body as { runs: { session_id: string }[] }).runs[0]?.session_id).toBe(
+      "routine-session",
+    );
+    expect((await call(mock, "DELETE", "/api/wakeups/wake-1")).status).toBe(204);
+    expect((await call(mock, "GET", "/api/wakeups")).body).toEqual({ wakeups: [] });
+  });
+});

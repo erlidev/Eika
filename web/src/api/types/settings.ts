@@ -1,6 +1,7 @@
 /** Wire types for the settings table. */
 
 import type { SearchLimit } from "@/api/types/search";
+import type { SinkLimits, TripwireSettings } from "@/api/types/tripwires";
 import type { SandboxEgress, SandboxLimits } from "@/api/types/computers";
 
 /** Settings is the settings table as one object of arbitrary JSON values. */
@@ -28,10 +29,17 @@ export type SettingsDefaults = {
   compact_idle_minutes: number;
   /** subagent_max_running is how many subagents may run at once. */
   subagent_max_running: number;
+  /** wakeups_max is the pending wakeup limit per continuing session. */
+  wakeups_max: number;
   /** maintenance_idle_seconds, aging_seconds and preempt_running are the inference queue's settings. */
   maintenance_idle_seconds: number;
   aging_seconds: number;
   preempt_running: boolean;
+  /** watch_threshold, sensitive_list, sink_limits and tripwires are the sentry's settings. */
+  watch_threshold: number;
+  sensitive_list: string[];
+  sink_limits: SinkLimits;
+  tripwires: TripwireSettings;
 };
 
 /**

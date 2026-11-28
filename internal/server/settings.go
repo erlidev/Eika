@@ -15,6 +15,8 @@ import (
 
 	"github.com/erlidev/eika/internal/inference"
 	"github.com/erlidev/eika/internal/search"
+	"github.com/erlidev/eika/internal/sentry"
+	"github.com/erlidev/eika/internal/sentry/trip"
 	"github.com/erlidev/eika/internal/store"
 	"github.com/erlidev/eika/internal/subagent"
 )
@@ -30,6 +32,17 @@ const (
 	// settingMemoryScreenThreshold is the score at or over which a memory
 	// write goes pending. Ingest never reads it.
 	settingMemoryScreenThreshold = "memory_screen_threshold"
+	// settingWatchThreshold is the score at or over which ingest watches the
+	// destinations in a window. It never changes what is removed.
+	settingWatchThreshold = "watch_threshold"
+	// settingSensitiveList is the list of regular expressions that mark a file
+	// path or a bash command as a read of something sensitive.
+	settingSensitiveList = "sensitive_list"
+	// settingSinkLimits holds the numbers of the upload and fan-out marks.
+	settingSinkLimits = "sink_limits"
+	// settingTripwires holds each tripwire's switch and its numbers. Every
+	// tripwire is off until it says otherwise.
+	settingTripwires = "tripwires"
 	// settingSandboxImage is the image the home computer's container is
 	// created from. A container that exists keeps the image it was created
 	// from.
@@ -107,6 +120,8 @@ type settingsDefaults struct {
 	CompactIdleMinutes  int `json:"compact_idle_minutes"`
 	// SubagentMaxRunning is how many subagents may run at once.
 	SubagentMaxRunning int `json:"subagent_max_running"`
+	// WakeupsMax is the pending wakeup limit per continuing session.
+	WakeupsMax int `json:"wakeups_max"`
 	// MaintenanceIdleSeconds, AgingSeconds and PreemptRunning are the
 	// inference queue's settings: how long a pool is idle before it admits
 	// maintenance calls, how long a waiting call waits for each priority
@@ -115,6 +130,14 @@ type settingsDefaults struct {
 	MaintenanceIdleSeconds int  `json:"maintenance_idle_seconds"`
 	AgingSeconds           int  `json:"aging_seconds"`
 	PreemptRunning         bool `json:"preempt_running"`
+	// WatchThreshold, SensitiveList, SinkLimits and Tripwires are the
+	// sentry's own settings: the score that watches a window's destinations,
+	// the paths and commands that mark a sensitive read, the numbers of the
+	// sink marks, and each tripwire's switch and number.
+	WatchThreshold float64           `json:"watch_threshold"`
+	SensitiveList  []string          `json:"sensitive_list"`
+	SinkLimits     sentry.SinkLimits `json:"sink_limits"`
+	Tripwires      trip.Settings     `json:"tripwires"`
 }
 
 // handleSettings returns every setting.
@@ -222,8 +245,13 @@ func (s *Server) writeSettings(w http.ResponseWriter, r *http.Request, status in
 		CompactIdleFill:        defaultCompactIdleFill,
 		CompactIdleMinutes:     defaultCompactIdleMinutes,
 		SubagentMaxRunning:     subagent.DefaultMaxRunning,
+		WakeupsMax:             store.DefaultWakeupsMax,
 		MaintenanceIdleSeconds: int(inference.DefaultMaintenanceIdle / time.Second),
 		AgingSeconds:           int(inference.DefaultAging / time.Second),
+		WatchThreshold:         sentry.DefaultWatchThreshold,
+		SensitiveList:          sentry.DefaultSensitiveList,
+		SinkLimits:             sentry.DefaultSinkLimits,
+		Tripwires:              trip.Settings{BlockedLimit: trip.DefaultBlockedLimit},
 	}
 	if s.deps.Search != nil {
 		defaults.SearchOrder, defaults.SearchLimits = s.deps.Search.Web(), s.deps.Search.DefaultLimits()
@@ -253,6 +281,11 @@ func (s *Server) validateSetting(ctx context.Context, key string, value json.Raw
 		return nil
 	}
 	switch key {
+	case "wakeups_max":
+		var n int
+		if json.Unmarshal(value, &n) != nil || n < 1 || n > 1000 {
+			return invalidf("wakeups_max must be a whole number from 1 to 1000")
+		}
 	case "time_zone", "locale":
 		var text string
 		if json.Unmarshal(value, &text) != nil {
@@ -272,10 +305,26 @@ func (s *Server) validateSetting(ctx context.Context, key string, value json.Raw
 		if json.Unmarshal(value, &on) != nil {
 			return invalidf("%s must be true or false", key)
 		}
-	case settingScreenThreshold, settingMemoryScreenThreshold:
+	case settingScreenThreshold, settingMemoryScreenThreshold, settingWatchThreshold:
 		var n float64
 		if json.Unmarshal(value, &n) != nil || n <= 0 || n > 1 {
 			return invalidf("%s must be above 0 and at most 1", key)
+		}
+	case settingSinkLimits:
+		if _, err := sentry.ParseSinkLimits(value); err != nil {
+			return invalidf("%s: %v", key, err)
+		}
+	case settingTripwires:
+		if _, err := trip.Parse(value); err != nil {
+			return invalidf("%s: %v", key, err)
+		}
+	case settingSensitiveList:
+		var entries []string
+		if json.Unmarshal(value, &entries) != nil {
+			return invalidf("%s must be a list of strings", key)
+		}
+		if err := sentry.ValidateSensitiveList(entries); err != nil {
+			return invalidf("%s: %v", key, err)
 		}
 	case settingDefaultModel:
 		var name string
@@ -516,6 +565,69 @@ func (s *Server) memoryScreenThreshold(ctx context.Context) (float64, error) {
 		}
 	}
 	return threshold, nil
+}
+
+// watchThreshold is the stored watch_threshold, else the default.
+func (s *Server) watchThreshold(ctx context.Context) (float64, error) {
+	rows, err := s.deps.Store.Settings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	threshold := sentry.DefaultWatchThreshold
+	for _, row := range rows {
+		if row.Key == settingWatchThreshold && string(row.Value) != "null" {
+			if err := json.Unmarshal(row.Value, &threshold); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return threshold, nil
+}
+
+// sensitiveList is the stored sensitive_list, else the starting value.
+func (s *Server) sensitiveList(ctx context.Context) ([]string, error) {
+	rows, err := s.deps.Store.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.Key == settingSensitiveList && string(row.Value) != "null" {
+			var entries []string
+			if err := json.Unmarshal(row.Value, &entries); err != nil {
+				return nil, err
+			}
+			return entries, nil
+		}
+	}
+	return sentry.DefaultSensitiveList, nil
+}
+
+// sinkLimits is the stored sink_limits, else the starting values.
+func (s *Server) sinkLimits(ctx context.Context) (sentry.SinkLimits, error) {
+	rows, err := s.deps.Store.Settings(ctx)
+	if err != nil {
+		return sentry.SinkLimits{}, err
+	}
+	for _, row := range rows {
+		if row.Key == settingSinkLimits && string(row.Value) != "null" {
+			return sentry.ParseSinkLimits(row.Value)
+		}
+	}
+	return sentry.DefaultSinkLimits, nil
+}
+
+// tripwires is the stored tripwires setting, else every tripwire off.
+func (s *Server) tripwires(ctx context.Context) (trip.Settings, error) {
+	rows, err := s.deps.Store.Settings(ctx)
+	if err != nil {
+		return trip.Settings{}, err
+	}
+	for _, row := range rows {
+		if row.Key == settingTripwires && string(row.Value) != "null" {
+			return trip.Parse(row.Value)
+		}
+	}
+	return trip.Settings{BlockedLimit: trip.DefaultBlockedLimit}, nil
 }
 
 func parseScreenSettings(rows []store.Setting, defaultThreshold float64) (float64, bool, error) {

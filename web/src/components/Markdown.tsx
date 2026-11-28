@@ -13,6 +13,7 @@ import type { Options } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
+import { RemoteImage } from "@/components/RemoteImage";
 import { Button } from "@/components/ui/button";
 import { remarkLineBreaks } from "@/lib/lineBreaks";
 import { cn } from "@/lib/utils";
@@ -107,6 +108,9 @@ const components: Options["components"] = {
     <a {...props} target="_blank" rel="noopener noreferrer nofollow">
       {children}
     </a>
+  ),
+  img: ({ src, alt, title }) => (
+    <RemoteImage src={typeof src === "string" ? src : undefined} alt={alt} title={title} />
   ),
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
 };

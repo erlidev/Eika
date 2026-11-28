@@ -14,6 +14,22 @@ test("tool calls stream and finish", async ({ open }) => {
   await expect(eika.page.getByText("exit code 0")).toBeVisible();
 });
 
+test("a finished run restores its files, and the restore can be undone", async ({
+  open,
+  expectShot,
+}) => {
+  const eika = await open({ scenario: "agent-restore" });
+  await eika.send("Run the tests");
+  await expect(eika.page.getByRole("button", { name: "Restore files" })).toBeVisible();
+  await expect(eika.page.getByRole("button", { name: "Undo restore" })).toHaveCount(0);
+  await eika.click("Restore files");
+  await expect(eika.page.getByRole("alertdialog")).toContainText("saved first");
+  await expectShot(eika, "restore-files-confirm", "role=alertdialog");
+  await eika.click("Restore");
+  await expect(eika.page.getByRole("status").filter({ hasText: "Changed 3 files" })).toBeVisible();
+  await expect(eika.page.getByRole("button", { name: "Undo restore" })).toBeVisible();
+});
+
 test("a question waits for an answer", async ({ open }) => {
   const eika = await open({ scenario: "agent-question" });
   await eika.send("Change the cap");

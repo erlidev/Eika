@@ -193,6 +193,17 @@ sees.
 `compaction` entry replaces the messages before it with a user message that
 carries its summary and has `"summary": true`, followed by the ones it kept.
 
+### `GET /api/sessions/{id}/image-sources`
+
+Where hosts first appeared in the session: the local destination index that
+Sentry keeps. The UI loads a remote image in model output only when its host's
+source is `user`, `search` or `content`. Query: `host`, repeated, at most 50
+(`400` beyond that).
+
+`200` with `{"session_id": string, "sources": {host: source}}`, keyed by the
+hosts as sent. `source` is `user`, `search`, `content` or `model`; a host with
+no record, and a string that is not a host, is `model`. `404` for no session.
+
 ### `GET /api/halt`
 
 Whether Eika is halted. Returns `200` with `halted` (boolean) and, while halted,
@@ -586,6 +597,30 @@ Cancels the run and waits for its goroutine to stop. `200` with the final
 resumable. A run row left `running` by a harness restart is recorded as aborted;
 a run that already finished is `409`; an unknown run is `404`.
 
+### `GET /api/runs/{id}/checkpoints`
+
+The checkpoints `eikad` took of the run's project tree (`design/sentry.md`,
+section 7): `{"checkpoints": [{"label", "at", "files", "skipped", "took_ms"}],
+"restorable": true, "undoable": false}`, oldest first. `label` is `start`, `end`,
+and, after a restore, `before-restore` and `restore`. `restorable` says a
+`start` checkpoint exists; `undoable` that a restore of this run can be undone.
+A run outside a project has none, and an unknown run is an empty list.
+Checkpoints older than 30 days are deleted daily, with the history behind them.
+
+### `POST /api/runs/{id}/restore`
+
+Request: `{"target": "start"}` puts the run's project tree back as it was when
+the run started; `{"target": "undo"}` puts it back as it was before the run's
+latest restore. The commit is read from the run's own checkpoint rows, so a
+request cannot name one. The tree is checkpointed first (`before-restore`), the
+restore is committed (`restore`), and the computer is started if it is stopped.
+Paths a checkpoint records are brought back, reverted or, if the run added them,
+deleted; files it leaves out (over 10 MB, ignored by `.gitignore`,
+package-manager directories, nested repositories) are not touched. `200`
+`{"files": 3}`: how many paths changed. `404`: the run has no such checkpoint
+(or it was pruned); `409`: the run, or another run of its session, is going;
+`400`: another target.
+
 Before serving requests after a restart, sessions get an error result for each unanswered tool call: "Eika restarted while this ran;
 its outcome is unknown. Check before retrying." Interrupted children become
 `idle`, with no waiting reason, and home gets a notice naming each child.
@@ -927,6 +962,10 @@ stores them.
 | `screen_required` | boolean | Block untrusted content when the guard is unavailable; default false. |
 | `screen_threshold` | number | Remove windows at or above this score, above 0 and at most 1; default is the deployment config. |
 | `memory_screen_threshold` | number | A memory write (description or body) at or above this score is saved pending, above 0 and at most 1; default is the deployment config (0.99). Ingest never reads it. |
+| `watch_threshold` | number | A window of ingested content at or above this score has the hosts, URLs and addresses in it watched, above 0 and at most 1; default 0.5. It never removes anything. |
+| `sensitive_list` | array of strings | Regular expressions (at most 100, 200 characters each) matched against a file tool's path and a `bash` command; a match records a `sensitive-read` mark, which changes nothing by itself. Defaults to credential and key files, `.env` files, browser profiles, `/proc/*/environ` and a bare `env` or `printenv`. |
+| `sink_limits` | object | The numbers of the `upload` and `fan-out` marks, whole numbers of at least 1; a field left out keeps its default: `upload_bytes` 1048576, `upload_ratio_bytes` 65536, `upload_ratio` 10 (a host that is not anchored gets an `upload` mark over `upload_bytes` sent, or over `upload_ratio_bytes` with `upload_ratio` times more sent than received) and `fan_out_urls` 16 (more different URLs than this on a host only content named). Marks change nothing by themselves. |
+| `tripwires` | object | (Also in `defaults`, with `watch_threshold`, `sensitive_list` and `sink_limits`, so a client shows the starting values; a write replaces the whole object.) Each tripwire's switch and numbers; every switch is off until set, and a field left out keeps its default: `followed`, `carried_out`, `lifted`, `drained` and `blocked_often` (booleans) and `blocked_limit` (default 10, 1 to 10000). A `followed` or `carried_out` chain that completes in a `web_fetch` returns `Blocked: this is not available right now`; `lifted` refuses the connection at the egress proxy; each of those three holds the run and makes an entry. `drained` and `blocked_often` make an entry and hold nothing. |
 | `time_zone` | string | IANA time zone for new agent preamble snapshots; defaults to UTC. |
 | `locale` | string | Locale for new agent preamble snapshots, 1 to 64 ASCII letters, digits or hyphens; unspecified by default. |
 | `default_model` | string | The name of the model a run uses when neither the request nor the session's configuration names one. It must name a chat model. |
@@ -965,6 +1004,7 @@ stores them.
 | `compact_idle_minutes` | number | 30. |
 | `computer_idle_minutes` | number | 15. |
 | `subagent_max_running` | number | 4. |
+| `wakeups_max` | number | 20. |
 | `maintenance_idle_seconds`, `aging_seconds` | number | 120 and 300. |
 | `preempt_running` | boolean | `false`. |
 | `sandbox_limits` | object | No CPU or memory limit, and 4096 processes. |
@@ -1433,7 +1473,8 @@ Installs a skill from a zip. The body is `multipart/form-data` with exactly one
 part, named `file`; any other part, a missing or empty file, or another content
 type is 400. The body is bounded: a zip over 5 MiB (or a `Content-Length` over
 that plus 64 KiB of framing) is 413 `too_large`. Archive limits (20 MiB
-expanded, 200 files, 5 levels deep, `SKILL.md` 64 KiB, regular files only, no
+expanded, 200 zip entries, 5 levels below the skill root, `SKILL.md` 64 KiB,
+regular files only, no
 symlinks or escaping paths) and a `SKILL.md` that cannot be used are 400 with the
 reason. A credential in any text file is 400 and names the file and the pattern,
 never the value. The screen otherwise never blocks: its hits and `unscanned` are
@@ -1478,11 +1519,12 @@ Removes the skill's directory and then its row. 204, or 404.
 |---|---|---|
 | `name`, `description`, `license`, `compatibility`, `allowed_tools` | string | The frontmatter as parsed. `allowed_tools` is shown only; it grants nothing. |
 | `metadata` | object of strings | The frontmatter `metadata` map. |
-| `body` | string | The stored `SKILL.md` text after the frontmatter. Screen span offsets into it are bytes. |
+| `body` | string | The `SKILL.md` body after the frontmatter. |
 | `enabled` | boolean | The user's choice. |
 | `broken` | string | Empty, or why the skill cannot be loaded or enabled: `directory missing` or `directory changed since install`. |
 | `sha` | string | Hash of the installed tree. |
 | `installed_at` | RFC 3339 timestamp | |
+| `source` | string | Full `SKILL.md` source. Empty for a skill installed before source storage; reinstall it to supply the source. Body screen spans use byte offsets into this source. |
 | `files` | array of `{path, size}` | Every file, `SKILL.md` included. |
 | `warnings` | array of strings | Faults the parser tolerated. |
 | `screen` | object or null | `{spans, max_score, unscanned}`; a span is `{field, start, end, score, text}` with `field` `description` or `body`. `unscanned` is true when the guard did not answer. |
@@ -1593,7 +1635,8 @@ answer.
 
 ### `GET /api/inbox/count`
 
-Returns `{pending: integer}` (200): the memories in state `pending`.
+Returns `{pending: integer}` (200): what waits for an answer, the memories in
+state `pending` plus the open tripwire entries.
 
 ### `GET /api/inbox/memories`
 
@@ -1620,6 +1663,52 @@ are 409. To change a pending memory without accepting it, use `PATCH`.
 Body `{content_sha: string, reason?: string}`; a reason is 1 to 200 characters
 and defaults to `rejected by the user`. Archives the pending memory, keeping its
 screen verdict, and returns it (200). The file stays in git. Errors as accept.
+
+### Tripwire entries
+
+A tripwire that fires (`docs/design/sentry.md`, section 11) makes one entry,
+an audit row (`tripwire`) and one push. The entry is `open` until answered; an
+unanswered hold ends with its run and the entry stays. These routes need no
+memory recovery. An entry is:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The entry. |
+| `at` | string | When the tripwire fired, RFC 3339. |
+| `tripwire` | string | `followed`, `carried_out`, `lifted`, `drained` or `blocked_often`. |
+| `held` | boolean | The run was held (the first three). |
+| `host` | string, optional | The destination, when it has one. |
+| `source` | string, optional | Where the host first appeared in the session: `user`, `search`, `content` or `model`. |
+| `summary` | string | What happened, in plain words. |
+| `session_id`, `run_id` | string | The run it concerns. |
+| `running` | boolean | The run is still going, so "stop the run" can work. Always false once answered. |
+| `status` | string | `open`, `fine` or `stopped`. |
+| `answered_at` | string, optional | When it was answered. |
+
+### `GET /api/inbox/tripwires`
+
+Returns `{entries}` (200): the open entries, newest first, at most 50.
+
+### `POST /api/inbox/tripwires/{id}/fine`
+
+"This was fine". Ends the hold on the run (and on the subagents it started),
+makes the host known to every computer so the same chain does not fire again,
+and closes the entry; a run that acted while held still does not make the hosts
+it reached known. No body. Returns the entry (200). 404 for an unknown id, 409
+for an entry already answered.
+
+### `POST /api/inbox/tripwires/{id}/stop`
+
+"Stop the run". Aborts the run and closes the entry as `stopped`; a run that already ended has
+nothing to abort, and the entry closes the same way. Either way no host becomes
+known. No body. Returns the entry (200). 404 for an unknown id; 409 for an entry
+already answered.
+
+### `GET /api/tripwires/counts`
+
+Returns `{counts: [{tripwire, fired, fine}]}` (200), read from the audit log: for
+each tripwire that has fired, how often it did and how often the answer was
+"this was fine". Settings, Security shows them beside each switch.
 
 ## User instructions
 
@@ -1662,3 +1751,81 @@ An unknown project returns 404. Other projects and global text stay unchanged.
 
 Clears project text. Returns 204, including when already empty. An unknown
 project returns 404. Project metadata stays unchanged.
+
+## Routines and wakeups
+
+All routes require authentication. Times are RFC 3339 timestamps. A routine
+response has these fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id`, `name`, `description` | string | Routine identity and description. |
+| `enabled` | boolean | Whether the scheduler may claim the routine. |
+| `schedule_kind`, `schedule_expr`, `timezone` | string | `at` with an RFC 3339 time, or `cron` with five fields; an IANA time zone. |
+| `schedule_words` | string | Description of the schedule. |
+| `next_five` | array of timestamps | Up to five occurrences after the response time. |
+| `next_run_at` | timestamp or null | Next occurrence stored for the scheduler. |
+| `agent`, `project_id`, `prompt` | string | Agent, optional project ID, and prompt for each run. |
+| `max_runtime_seconds`, `grace_seconds` | integer | Run timeout and missed-run grace. |
+| `missed` | string | `run_once`. |
+| `created_by` | string | `user` or the creating session ID. |
+| `approved_at` | timestamp or null | Time the user approved the routine. |
+| `warning` | object | `spans` contains byte `start`, `end` and `score` into the prompt; `max_score` is a number and `unscanned` is a boolean. |
+| `last_run_at`, `last_outcome`, `last_reason` | timestamp or null, string, string | Latest run summary. |
+
+### `GET /api/routines`
+
+Returns `{routines: [...]}` (200).
+
+### `POST /api/routines/preview`
+
+Accepts `schedule_kind`, `schedule_expr`, and `timezone`. Returns
+`{schedule_words: string, next_five: [timestamp, ...]}` (200), with up to
+five occurrences after the request. Invalid schedules return 400. This route
+does not save a routine.
+
+### `GET /api/routines/{id}`
+
+Returns one routine (200).
+
+### `POST /api/routines`
+
+Accepts `name`, `schedule_kind`, `schedule_expr`, `timezone`, `agent` and
+`prompt`, plus optional `description`, `project_id`, `enabled`,
+`max_runtime_seconds`, `grace_seconds` and `missed`. Returns the user-approved
+routine (201). `enabled` defaults to false.
+
+### `PATCH /api/routines/{id}`
+
+Accepts the creation fields as optional changes and returns the routine (200).
+Setting `enabled` to true approves it if needed.
+
+### `POST /api/routines/{id}/approve`
+
+Approves and enables the routine (200).
+
+### `POST /api/routines/{id}/disable`
+
+Disables the routine and keeps approval (200).
+
+### `DELETE /api/routines/{id}`
+
+Hides the routine and retains its history (204). An active run causes 409.
+
+### `GET /api/routines/{id}/runs`
+
+Returns `{runs: [...]}` (200). Each run has `id`, `session_id`, `scheduled_at`,
+`outcome`, `reason`, `tokens`, `duration_ms`, `started_at` and `finished_at`.
+`tokens`, `duration_ms` and `finished_at` can be null.
+
+### `GET /api/wakeups`
+
+Returns `{wakeups: [...]}` (200). Each has `id`, `session_id`, `agent`, `note`,
+`due_at` and `state` (`pending` or `claimed`).
+
+### `DELETE /api/wakeups/{id}`
+
+Cancels a pending wakeup (204). A claimed or unknown wakeup returns 404.
+
+The `wakeups_max` setting is an integer from 1 to 1000. It defaults to 20 and
+limits pending and claimed wakeups for each continuing session.
