@@ -202,6 +202,46 @@ func TestInboxAPI(t *testing.T) {
 	}
 }
 
+// A memory that went pending only because the guard did not answer is
+// promoted once the guard screens it clean. One a hit made pending, and one
+// pending for no recorded screen, stay for the user.
+func TestRescreenPromotesOnlyMemoriesPendingForWantOfAGuard(t *testing.T) {
+	a := newAPI(t)
+	a.host.egressControl = true
+	if err := a.RecoverMemory(t.Context()); err != nil {
+		t.Fatalf("RecoverMemory: %v", err)
+	}
+	for name, screen := range map[string]*memory.ScreenResult{
+		"unscanned": {Unscanned: true, Spans: []memory.ScreenSpan{}},
+		"hit":       {MaxScore: 0.95, Spans: []memory.ScreenSpan{{Field: "body", Start: 0, End: 4, Score: 0.95, Text: "body"}}},
+		"outside":   nil,
+	} {
+		if _, err := a.MemoryWriter().Write(t.Context(), memory.Request{Name: name, Type: "fact", Body: "body " + name,
+			Description: "Use when the user asks about measurements.", Source: "session s1", State: "pending", Screen: screen}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Recovery looks at the pending memories, as the guard coming back does.
+	if err := a.RecoverMemory(t.Context()); err != nil {
+		t.Fatalf("RecoverMemory again: %v", err)
+	}
+	state := func(name string) string {
+		rec, err := a.MemoryWriter().Get(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.State
+	}
+	for deadline := time.Now().Add(10 * time.Second); state("unscanned") != "active"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the unscanned memory was not promoted")
+		}
+	}
+	if state("hit") != "pending" || state("outside") != "pending" {
+		t.Errorf("states: hit %s, outside %s, want both pending", state("hit"), state("outside"))
+	}
+}
+
 func TestSkillsInstallerIsPrivate(t *testing.T) {
 	a := newAPI(t)
 	a.host.egressControl = true

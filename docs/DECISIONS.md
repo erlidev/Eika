@@ -2841,8 +2841,8 @@ operations are `Edit`, `SetPinned`, `ArchiveIf`, `Purge`, `List` and `Get`, and
 `Files.Remove` (`git rm` then a commit). Stale protection is `content_sha`, the
 digest of the file bytes, checked again inside the writer's lock: 409, nothing
 written. Edit requires it; the other changes check it when given. A user edit
-is screened with `CheckMemory` as an agent write is (default 3): credential is
-400, a flag makes an active memory pending and unpins it, an unavailable
+is checked with `CheckMemory` (default 3, changed in "Screening cost and trust"): credential is
+400, a flag no longer changes the state, an unavailable
 required screen is 503; a pending memory stays pending whatever an edit's
 verdict (only P5-12's accept promotes) and an archived one stays archived. Only
 an active memory can be pinned, so accepting a pending one never needs a pin
@@ -3255,3 +3255,50 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   home row that records no limit keeps none; saving 0 still means no limit.
 - **Healthchecks poll fast only at startup** (`start_interval`), then once a
   minute, and `searxng` is pinned to a dated tag since its releases are daily.
+
+## Screening cost and trust
+
+- **The gate remembers the guard's scores, not its decisions.** `gate.score` keeps
+  an in-memory LRU (4,096 texts, hashes and windows only, never text) keyed by
+  sha256 of the guard's identity and the exact text sent. The identity is the
+  `model@revision` the guard's `/health` last reported (`screen.Client.Identity`,
+  refreshed after a successful screen at most once a minute), else the guard's
+  URL. Thresholds, trust and `screen_required` are applied to the remembered
+  windows afterwards, so changing a setting takes effect at once. Only an answer
+  that covers every text is stored, so a failed call is retried. A cached text
+  still counts as scored while the guard is down. It is lost on restart.
+- **One deadline per guard request.** `screen.Timeout` (5 s) is set on each request
+  in `screen.Client`; the http.Client has none and the gate sets no outer one. A
+  screen of several batches takes at most 5 s a batch and the first failure ends
+  it, so a long input is never cut short by a deadline meant for one batch.
+- **`screen_required` is honored by memory writes only.** `storedTextSettings` is
+  the one threshold lookup for memories, skills and routine prompts (the memory
+  threshold, else the ingest one) and also returns `required`. A memory write is
+  an agent action that must not leave unscreened text behind, so with the guard
+  down it is rejected. A skill install and a routine prompt are the user's own;
+  their checks warn and never block (a hit or an unavailable guard is a stored
+  warning), as `CheckSkill` always did, so they ignore it.
+- **The user's own text is trusted like an Inbox accept.** A `PATCH` of a memory
+  still refuses a credential (400) and still returns 503 with `screen_required`
+  and no guard, but a screen hit or a guard that did not answer no longer makes
+  an active memory pending: it stays active and the spans go only to the audit
+  row. A pending memory stays pending, and the spans are kept for the Inbox. An
+  Inbox accept runs the credential scan alone and calls the guard only when
+  `screen_required` could still turn it away (`MemoryCandidate.CredentialsOnly`),
+  because the score never changed its outcome.
+- **A returning guard promotes memories left pending for want of it.** On the
+  guard's down-to-up change, and once when memory recovery finishes (a guard
+  already up at start raises no change), `rescreenPendingMemories` checks the
+  pending memories whose stored screen is `unscanned` with no spans and makes the
+  clean ones active, with a `rescreen_accept` audit row. A memory pending for a
+  hit, one with no stored screen (a file edited outside Eika) and one the user
+  answered or edited since (`content_sha`) are left alone. Passes never overlap:
+  a trigger during a pass asks for one more round, and a pass ends at the first
+  answer that says the guard is still down. A memory that now scores a hit stays
+  pending with its old `unscanned` record.
+- **History does not screen what ingest already screened.** `history_read` and
+  `history_search` skip a child's stored `web_fetch` or `web_search` result when it
+  carries the untrusted wrapper and no `unscanned` status. The tool comes from the
+  assistant entry that made the call (`Store.ToolCallNames`), not from the result's
+  text, which a tool such as `bash` could shape to look screened; an unknown tool
+  or an id two different tools used is screened.

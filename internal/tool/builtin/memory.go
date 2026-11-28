@@ -243,21 +243,11 @@ func (t memoryTool) write(ctx context.Context, call tool.CallContext, req memory
 		// Nothing may be written when the check could not run.
 		return tool.Errorf("memory_write: memory cannot be saved right now"), nil
 	}
-	switch verdict.Decision {
-	case sentry.MemoryActive:
-		req.State = "active"
-	case sentry.MemoryPending:
-		req.State = "pending"
-		req.Screen = &memory.ScreenResult{MaxScore: verdict.MaxScore, Unscanned: verdict.Unscanned, Spans: []memory.ScreenSpan{}}
-		for _, s := range verdict.Spans {
-			req.Screen.Spans = append(req.Screen.Spans, memory.ScreenSpan(s))
-		}
-	default: // deny, reject, and anything unknown
-		reason := verdict.Reason
-		if reason == "" {
-			reason = "this memory cannot be saved"
-		}
-		return tool.Errorf("memory_write: %s", reason), nil
+	if req.State = verdict.State(); req.State == "" { // deny, reject, and anything unknown
+		return tool.Errorf("memory_write: %s", verdict.Refusal()), nil
+	}
+	if req.State == "pending" {
+		req.Screen = verdict.Screen()
 	}
 	res, err := t.memory.Write(ctx, req)
 	if err != nil {

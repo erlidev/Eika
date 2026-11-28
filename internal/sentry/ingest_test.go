@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,10 @@ import (
 func fakeGuard(t *testing.T) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/screen" {
+			http.NotFound(w, r)
+			return
+		}
 		guardCalls.Add(1)
 		var in struct {
 			Texts []string `json:"texts"`
@@ -356,7 +361,7 @@ func TestGuardTransitionsAndRequiredScreen(t *testing.T) {
 		}
 	}
 	guard.up = false
-	_, err = ingestOne(gate, fetchSource, "content")
+	_, err = ingestOne(gate, fetchSource, "content the guard has not scored")
 	if !errors.Is(err, sentry.ErrScreenRequired) {
 		t.Fatalf("second block: %v", err)
 	}
@@ -365,15 +370,15 @@ func TestGuardTransitionsAndRequiredScreen(t *testing.T) {
 	}
 }
 
-type waitingGuard struct{}
-
-func (waitingGuard) Screen(ctx context.Context, _ []string) ([][]screen.Window, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-
+// The deadline is the guard client's, one per request: a guard that never
+// answers is down after screen.Timeout.
 func TestGuardTimeoutMarksContent(t *testing.T) {
-	gate := sentry.New(sentry.Options{Audit: &records{}, Screen: waitingGuard{}})
+	hung := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // reading the body is what lets the server see the client leave
+		<-r.Context().Done()
+	}))
+	defer hung.Close()
+	gate := sentry.New(sentry.Options{Audit: &records{}, Screen: screen.New(hung.URL)})
 	start := time.Now()
 	out, err := ingestOne(gate, fetchSource, "content")
 	if err != nil || !strings.Contains(out, `status="unscanned"`) || time.Since(start) > 7*time.Second {
