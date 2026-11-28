@@ -145,6 +145,8 @@ var routeWire = map[string]wire{
 	"POST /api/sessions/{id}/compact":  {status: http.StatusAccepted, request: compactRequest{}, response: runBody{}},
 	"POST /api/sessions/{id}/cancel":   {status: http.StatusOK, response: sessionBody{}},
 	"POST /api/runs/{id}/abort":        {status: http.StatusOK, response: runBody{}},
+	"GET /api/runs/{id}/checkpoints":   {status: http.StatusOK, response: runCheckpointsResponse{}},
+	"POST /api/runs/{id}/restore":      {status: http.StatusOK, request: restoreRequest{}, response: restoreResponse{}},
 	"POST /api/questions/{id}/answer":  {status: http.StatusNoContent, request: answerRequest{}},
 	"GET /api/tools":                   {status: http.StatusOK, response: toolsResponse{}},
 

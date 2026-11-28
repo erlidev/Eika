@@ -88,17 +88,9 @@ func (d *Daemon) handleCheckpoint(w http.ResponseWriter, r *http.Request) {
 		writeError(w, d.log, http.StatusBadRequest, errors.New("checkpoint run id is not a plain id"))
 		return
 	}
-	tree, err := d.resolve(req.Dir)
+	tree, err := d.projectTree(req.Dir)
 	if err != nil {
 		writeError(w, d.log, statusFor(err), err)
-		return
-	}
-	if tree == d.root {
-		writeError(w, d.log, http.StatusBadRequest, errors.New("a checkpoint covers a project tree, not the computer root"))
-		return
-	}
-	if fi, err := os.Stat(tree); err != nil || !fi.IsDir() {
-		writeError(w, d.log, http.StatusBadRequest, fmt.Errorf("checkpoint tree %s is not a directory", req.Dir))
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), checkpointTimeout)
@@ -112,17 +104,42 @@ func (d *Daemon) handleCheckpoint(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, d.log, http.StatusOK, resp)
 }
 
+// projectTree resolves a project directory, which must be a directory inside
+// the root and not the root itself. Its errors carry their status.
+func (d *Daemon) projectTree(dir string) (string, error) {
+	tree, err := d.resolve(dir)
+	if err != nil {
+		return "", err
+	}
+	if tree == d.root {
+		return "", errors.New("a checkpoint covers a project tree, not the computer root")
+	}
+	if fi, err := os.Stat(tree); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("checkpoint tree %s is not a directory", dir)
+	}
+	return tree, nil
+}
+
 // checkpoint stages what changed in tree and commits it, and reports how long
 // that took.
 func (d *Daemon) checkpoint(ctx context.Context, tree string, req CheckpointRequest) (CheckpointResponse, error) {
 	began := time.Now()
-	sum := sha256.Sum256([]byte(tree))
-	gitDir := filepath.Join(d.ckptDir, hex.EncodeToString(sum[:8])+".git")
+	gitDir := d.shadowDir(tree)
 	repo := d.repo(gitDir)
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
+	return d.commitTree(ctx, gitRunner{gitDir: gitDir, tree: tree}, repo, req, began)
+}
 
-	g := gitRunner{gitDir: gitDir, tree: tree}
+// shadowDir names the shadow repository of a tree.
+func (d *Daemon) shadowDir(tree string) string {
+	sum := sha256.Sum256([]byte(tree))
+	return filepath.Join(d.ckptDir, hex.EncodeToString(sum[:8])+".git")
+}
+
+// commitTree stages what changed in the tree and commits it. The caller holds
+// repo.mu.
+func (d *Daemon) commitTree(ctx context.Context, g gitRunner, repo *checkpointRepo, req CheckpointRequest, began time.Time) (CheckpointResponse, error) {
 	if err := d.prepareRepo(ctx, g, repo); err != nil {
 		return CheckpointResponse{}, err
 	}
@@ -130,7 +147,7 @@ func (d *Daemon) checkpoint(ctx context.Context, tree string, req CheckpointRequ
 	if err != nil {
 		return CheckpointResponse{}, err
 	}
-	paths, skipped := keepable(tree, out)
+	paths, skipped := keepable(g.tree, out)
 	if len(paths) > 0 {
 		if _, err := g.run(ctx, bytes.NewReader(paths.nul()), "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
 			return CheckpointResponse{}, err

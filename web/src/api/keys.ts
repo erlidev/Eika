@@ -45,6 +45,7 @@ export const queryKeys = {
   inbox: () => ["inbox"] as const,
   inboxCount: () => ["inbox", "count"] as const,
   inboxList: () => ["inbox", "list"] as const,
+  runCheckpoints: (runId: string) => ["runs", runId, "checkpoints"] as const,
   inboxTripwires: () => ["inbox", "tripwires"] as const,
   tripwireCounts: () => ["tripwire-counts"] as const,
   /** skills without arguments is the prefix of every skills query. */

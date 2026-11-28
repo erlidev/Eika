@@ -586,6 +586,30 @@ Cancels the run and waits for its goroutine to stop. `200` with the final
 resumable. A run row left `running` by a harness restart is recorded as aborted;
 a run that already finished is `409`; an unknown run is `404`.
 
+### `GET /api/runs/{id}/checkpoints`
+
+The checkpoints `eikad` took of the run's project tree (`design/sentry.md`,
+section 7): `{"checkpoints": [{"label", "at", "files", "skipped", "took_ms"}],
+"restorable": true, "undoable": false}`, oldest first. `label` is `start`, `end`,
+and, after a restore, `before-restore` and `restore`. `restorable` says a
+`start` checkpoint exists; `undoable` that a restore of this run can be undone.
+A run outside a project has none, and an unknown run is an empty list.
+Checkpoints older than 30 days are deleted daily, with the history behind them.
+
+### `POST /api/runs/{id}/restore`
+
+Request: `{"target": "start"}` puts the run's project tree back as it was when
+the run started; `{"target": "undo"}` puts it back as it was before the run's
+latest restore. The commit is read from the run's own checkpoint rows, so a
+request cannot name one. The tree is checkpointed first (`before-restore`), the
+restore is committed (`restore`), and the computer is started if it is stopped.
+Paths a checkpoint records are brought back, reverted or, if the run added them,
+deleted; files it leaves out (over 10 MB, ignored by `.gitignore`,
+package-manager directories, nested repositories) are not touched. `200`
+`{"files": 3}`: how many paths changed. `404`: the run has no such checkpoint
+(or it was pruned); `409`: the run, or another run of its session, is going;
+`400`: another target.
+
 Before serving requests after a restart, sessions get an error result for each unanswered tool call: "Eika restarted while this ran;
 its outcome is unknown. Check before retrying." Interrupted children become
 `idle`, with no waiting reason, and home gets a notice naming each child.

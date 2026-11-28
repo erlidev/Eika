@@ -151,3 +151,29 @@ type CheckpointResponse struct {
 	// TookMS is how long the checkpoint took, in milliseconds.
 	TookMS int64 `json:"took_ms"`
 }
+
+// RestoreRequest is the body of POST /restore.
+type RestoreRequest struct {
+	// Dir is the project tree, relative to the root. It is never the root.
+	Dir string `json:"dir"`
+	// Run is the id of the run whose files are restored.
+	Run string `json:"run"`
+	// Commit is the checkpoint commit to restore, as the harness recorded it.
+	Commit string `json:"commit"`
+}
+
+// RestoreResponse is the body of a successful POST /restore.
+type RestoreResponse struct {
+	// Before is the checkpoint of the tree as it was, taken first so the
+	// restore can be undone.
+	Before CheckpointResponse `json:"before"`
+	// Restored is the commit the restore made. Files is how many paths it
+	// changed.
+	Restored CheckpointResponse `json:"restored"`
+}
+
+// PruneRequest is the body of POST /prune.
+type PruneRequest struct {
+	// Before is a Unix time in seconds: history older than it is dropped.
+	Before int64 `json:"before"`
+}

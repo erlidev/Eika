@@ -66,3 +66,30 @@ func (s *Store) RunCheckpoints(ctx context.Context, runID string) ([]Checkpoint,
 	}
 	return out, nil
 }
+
+// PruneCheckpoints deletes the checkpoints taken before a time and returns the
+// computers they were taken on, so the shadow repositories there can drop the
+// history too.
+func (s *Store) PruneCheckpoints(ctx context.Context, before time.Time) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `DELETE FROM checkpoints WHERE at < $1 RETURNING computer_id`, before)
+	if err != nil {
+		return nil, wrap("prune checkpoints", err)
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, wrap("scan pruned checkpoint", err)
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrap("prune checkpoints", err)
+	}
+	return out, nil
+}

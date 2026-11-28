@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -197,18 +198,9 @@ func (c *Client) SetEnvironment(ctx context.Context, env []string) error {
 // repository. Like SetEnvironment it is not part of the executor, so no tool
 // can take or rewrite a checkpoint.
 func (c *Client) Checkpoint(ctx context.Context, req eikad.CheckpointRequest) (eikad.CheckpointResponse, error) {
-	body, err := json.Marshal(req)
-	if err != nil {
-		return eikad.CheckpointResponse{}, fmt.Errorf("encode checkpoint request: %w", err)
-	}
-	resp, err := c.do(ctx, http.MethodPost, "/checkpoint", nil, bytes.NewReader(body), "application/json")
-	if err != nil {
-		return eikad.CheckpointResponse{}, err
-	}
-	defer resp.Body.Close()
 	var out eikad.CheckpointResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return eikad.CheckpointResponse{}, fmt.Errorf("decode checkpoint response: %w", err)
+	if err := c.postJSON(ctx, "/checkpoint", req, &out); err != nil {
+		return eikad.CheckpointResponse{}, err
 	}
 	return out, nil
 }
@@ -456,4 +448,39 @@ func (p *process) stderrLines(data []byte) {
 		}
 		p.line, data = p.line[:0], data[i+1:]
 	}
+}
+
+// Restore asks the daemon to put a project tree back as a checkpoint commit
+// had it. Like Checkpoint it is not on the executor.
+func (c *Client) Restore(ctx context.Context, req eikad.RestoreRequest) (eikad.RestoreResponse, error) {
+	var out eikad.RestoreResponse
+	if err := c.postJSON(ctx, "/restore", req, &out); err != nil {
+		return eikad.RestoreResponse{}, err
+	}
+	return out, nil
+}
+
+// PruneCheckpoints asks the daemon to drop shadow history older than a time.
+func (c *Client) PruneCheckpoints(ctx context.Context, before time.Time) error {
+	return c.postJSON(ctx, "/prune", eikad.PruneRequest{Before: before.Unix()}, nil)
+}
+
+// postJSON posts a JSON body and decodes the answer into out, when there is one.
+func (c *Client) postJSON(ctx context.Context, path string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return fmt.Errorf("encode %s request: %w", path, err)
+	}
+	resp, err := c.do(ctx, http.MethodPost, path, nil, bytes.NewReader(body), "application/json")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if out == nil {
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode %s response: %w", path, err)
+	}
+	return nil
 }

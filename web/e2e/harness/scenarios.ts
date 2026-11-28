@@ -635,6 +635,16 @@ export const scenarios = {
     path: "/",
     build: () => workbench().world,
   },
+  "agent-restore": {
+    description:
+      "Like agent-tools, but every run has a start checkpoint of its project tree, so a finished run offers Restore files.",
+    path: "/",
+    build: () => {
+      const w = scenario("agent-tools").build();
+      w.checkpointed = true;
+      return w;
+    },
+  },
   "agent-tools": {
     description:
       "Like workbench, but the next message plays a reply that runs bash (streamed output), edits a file, and answers.",

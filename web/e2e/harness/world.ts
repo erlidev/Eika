@@ -31,6 +31,7 @@ import type {
   QueuedMessage,
   Withheld,
   Memory,
+  RunCheckpoint,
   TripwireEntry,
   Skill,
   Provider,
@@ -138,6 +139,12 @@ export type World = {
   projectInstructionVersions: Record<string, number>;
   /** memories is GET /api/memories: every memory; content_sha is computed by the route. */
   memories: Memory[];
+  /**
+   * checkpointed says every run has a start checkpoint of its project tree;
+   * checkpoints holds what a restore added, by run id, labels in order.
+   */
+  checkpointed: boolean;
+  checkpoints: Record<string, RunCheckpoint["label"][]>;
   /** tripwires is GET /api/inbox/tripwires: every entry; the route lists the open ones. */
   tripwires: TripwireEntry[];
   /** skills is GET /api/skills: every installed skill, in any order; the route sorts. */
@@ -289,6 +296,8 @@ export function emptyWorld(): World {
     projectInstructionVersions: {},
     memories: [],
     tripwires: [],
+    checkpointed: false,
+    checkpoints: {},
     skills: [],
     routines: [],
     wakeups: [],

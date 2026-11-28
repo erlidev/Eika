@@ -3179,6 +3179,24 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   Every checkpoint is a commit, empty when nothing changed, so a run always has a
   start and an end commit to name. Checkpoints of one tree take turns; a lock a
   killed daemon left behind is removed the first time this process uses the repository.
+- **A restore names a moment, the harness names the commit.** `POST /api/runs/{id}/restore`
+  takes `start` or `undo`, and the server reads the commit from the run's `checkpoints`
+  rows (the `start` one, or the newest `before-restore`); `eikad`'s `POST /restore` takes
+  only a full 40-hex id, and refuses a name, so a branch or tag a tool moved is not
+  something it can restore. The first thing a restore does is checkpoint the tree
+  (`before-restore`) under the same repository lock, then it brings back, reverts or
+  removes only the paths that differ between that commit and the target (`git diff`
+  between the two), then commits (`restore`). Because it works from commits, a file a
+  checkpoint left out (over 10 MB, ignored, package directories, nested repositories) is
+  neither restored nor deleted. Undo is a second restore, to the `before-restore` row.
+  Both rows carry the run's id with labels the migration 0043 allows, so the card lists them.
+- **Pruning rewrites no commit id.** The daily sweep (`watchCheckpointPruning`) deletes
+  `checkpoints` rows older than 30 days, then asks each running computer that had one to
+  `POST /prune`. `eikad` writes git's `shallow` file naming the oldest commit newer than
+  the cutoff (the newest if all are older), expires reflogs and runs `git gc --prune=now`,
+  so older objects go and the ids of the kept ones, which the rows hold, stay true. A
+  computer that is stopped keeps its history until a later sweep finds an expired row for
+  it; its rows are gone, so nothing can restore to it meanwhile.
 - **The harness records the time and the commit, and never waits on failure.** The
   `checkpoints` table (migration 0042) has the run, label, commit, counts and
   `took_ms`, with no foreign keys so P4b-13's sweep is what removes a row. The start

@@ -1,7 +1,7 @@
 import { wireSession } from "../world.ts";
 /** Runs, queues, and questions. */
 
-import type { MessageImage, Run, Session } from "../../../src/api/types.ts";
+import type { MessageImage, Run, RunCheckpoint, Session } from "../../../src/api/types.ts";
 import { fail, ok, str } from "./context.ts";
 import type { RouteContext } from "./context.ts";
 import { agentModel, knownAgent } from "../modelContext.ts";
@@ -185,6 +185,34 @@ export function runRoutes(ctx: RouteContext): void {
     if (run) ctx.finish(run, "aborted");
     cancelled(ctx, child);
     return ok(wireSession(child));
+  });
+  on("GET", "/api/runs/{id}/checkpoints", ({ params }) => {
+    const run = w.runs[params[0] ?? ""];
+    if (!run) return fail(404, "not_found", "run not found");
+    const added = w.checkpoints[run.id] ?? [];
+    const labels: RunCheckpoint["label"][] = w.checkpointed ? ["start", ...added] : [];
+    return ok({
+      checkpoints: labels.map((label) => ({
+        label,
+        at: run.started_at,
+        files: 0,
+        skipped: 0,
+        took_ms: 40,
+      })),
+      restorable: w.checkpointed,
+      undoable: added.includes("before-restore"),
+    });
+  });
+  on("POST", "/api/runs/{id}/restore", ({ params, body }) => {
+    const run = w.runs[params[0] ?? ""];
+    if (!run) return fail(404, "not_found", "run not found");
+    if (run.state === "running") return fail(409, "conflict", "run is still going");
+    if (!w.checkpointed) return fail(404, "not_found", "no checkpoint to restore to");
+    if (body.target !== "start" && body.target !== "undo") {
+      return fail(400, "invalid_request", "target must be start or undo");
+    }
+    (w.checkpoints[run.id] ??= []).push("before-restore", "restore");
+    return ok({ files: 3 });
   });
   on("POST", "/api/runs/{id}/abort", ({ params }) => {
     const run = w.runs[params[0] ?? ""];

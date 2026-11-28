@@ -663,7 +663,7 @@ phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
       skipping files over 10 MB and package-manager directories. The time a
       checkpoint took is recorded. Built as `POST /checkpoint` and the
       `checkpoints` table; see `PLAN_LOG.md` and DECISIONS.
-- [ ] **P4b-13**: Restore: a run's card offers "restore files to before this run",
+- [x] **P4b-13**: Restore: a run's card offers "restore files to before this run",
       which checks the earlier commit out and commits the restore so it can be
       undone; checkpoints older than 30 days are dropped. Constraints from
       P4b-12: restore is a new eikad route that takes the commit id from a
@@ -727,6 +727,11 @@ phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
    computer made before this item has the old daemon, which has no
    `/checkpoint` route: its runs log a failed checkpoint and carry on until the
    computer is made again.
+8. **Where is "a run's card", and what does undo go back to?** Applied: the
+   status strip under the composer, which shows the session's last run, offers
+   Restore files (with a confirmation) and, after a restore, Undo restore; an
+   older run's restore is by the API only. Undo restores the newest
+   `before-restore` checkpoint, so pressing it twice toggles between the two trees.
 
 ## Schedule for phase 6
 
@@ -1018,7 +1023,7 @@ schedule is "Schedule for phase 4b".
         Settings, Security
 - [ ] A held run's plugin calls to destinations that are not anchored ask, with
       the chain on the card. **Blocked on phase 11** (P4b-11).
-- [ ] Checkpoints (`design/sentry.md` 7): `eikad` commits each project tree to a
+- [x] Checkpoints (`design/sentry.md` 7): `eikad` commits each project tree to a
       shadow git directory when a run starts and ends, a run's card restores the
       tree, and the time a checkpoint took is recorded.
 - [ ] Remote images in model output load only when their URL's source is `user`,

@@ -42,3 +42,19 @@ func TestAFailedCheckpointIsLoggedAndNothingElse(t *testing.T) {
 		t.Errorf("checkpoint asked %d times, want 1", client.asked)
 	}
 }
+
+func TestARestoreGoesBackToARecordedCommitOnly(t *testing.T) {
+	rows := []store.Checkpoint{
+		{Label: "start", Commit: "s"}, {Label: "end", Commit: "e"},
+		{Label: "before-restore", Commit: "b1"}, {Label: "restore", Commit: "r1"},
+		{Label: "before-restore", Commit: "b2"}, {Label: "restore", Commit: "r2"},
+	}
+	for target, want := range map[string]string{restoreStart: "s", restoreUndo: "b2"} {
+		if got, ok := restoreTarget(rows, target); !ok || got.Commit != want {
+			t.Errorf("restoreTarget(%q) = %q, %v; want %q", target, got.Commit, ok, want)
+		}
+	}
+	if _, ok := restoreTarget(rows[1:2], restoreStart); ok {
+		t.Error("a run with no start checkpoint has something to restore to")
+	}
+}

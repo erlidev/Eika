@@ -41,6 +41,9 @@ import type {
   Provider,
   Providers,
   Run,
+  RunCheckpoints,
+  RestoreResult,
+  RestoreTarget,
   RunStatus,
   SearchKey,
   SearchOutcome,
@@ -191,6 +194,19 @@ export function compactSession(id: string, input: CompactRequest): Promise<Run> 
 /** cancelSubagent stops a subagent's assignment and returns it as it ended. */
 export function cancelSubagent(id: string): Promise<Session> {
   return request<Session>(`/api/sessions/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+}
+
+/** runCheckpoints lists the commits of a run's project tree, and whether it can be restored. */
+export function runCheckpoints(id: string, signal?: AbortSignal): Promise<RunCheckpoints> {
+  return request<RunCheckpoints>(`/api/runs/${encodeURIComponent(id)}/checkpoints`, { signal });
+}
+
+/** restoreRun puts the run's project tree back as it was when the run started. 409: the run is going. */
+export function restoreRun(id: string, target: RestoreTarget): Promise<RestoreResult> {
+  return request<RestoreResult>(`/api/runs/${encodeURIComponent(id)}/restore`, {
+    method: "POST",
+    body: { target },
+  });
 }
 
 /** abortRun cancels a run and waits for it to stop. */

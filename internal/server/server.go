@@ -275,6 +275,7 @@ func (s *Server) Run(ctx context.Context) error {
 		var wg sync.WaitGroup
 		wg.Go(func() { s.watchIdleCompaction(watchCtx) })
 		wg.Go(func() { s.watchMarkPruning(watchCtx) })
+		wg.Go(func() { s.watchCheckpointPruning(watchCtx) })
 		wg.Go(func() { (schedule.Engine{Store: s.deps.Store, Runner: scheduleRunner{s}, Log: s.log}).Run(watchCtx) })
 		if s.deps.Providers != nil {
 			wg.Go(func() { s.probeProviders(watchCtx) })

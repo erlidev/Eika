@@ -163,6 +163,27 @@ repository, which is left out whole. A checkpoint with no changes is an empty
 commit, so every run has a start and an end commit. Checkpoints of one tree take
 turns.
 
+## POST /restore
+
+Puts a project tree back as a checkpoint commit had it. Request:
+`{"dir": "projects/app", "run": "<run id>", "commit": "<40 hex characters>"}`.
+`commit` is a full commit id, as the harness recorded it from a checkpoint
+response: a branch, a tag or `HEAD` is `400`, and an id the repository does not
+hold is `404`. The tree is checkpointed first (label `before-restore`), every
+path that differs between that and the target is brought back, reverted or, if
+only the tree has it, removed, and the result is committed. A file a checkpoint
+does not record (over 10 MB, ignored, in a package-manager directory, in a nested
+repository) is left alone. It takes the same per-repository lock as
+`/checkpoint`. Response `200`: `{"before": {...}, "restored": {...}}`, each a
+checkpoint response (`files` of `restored` is the paths changed).
+
+## POST /prune
+
+Request `{"before": <unix seconds>}`. In every shadow repository, drops history
+older than the time (the oldest newer commit becomes the root, with the commit
+ids unchanged; when every commit is older, the newest is kept) and runs
+`git gc --prune=now`. `204`.
+
 ## `eikad filter` (command)
 
 Not a route: a one-shot mode of the same binary, run through `POST /exec` as

@@ -1449,6 +1449,28 @@
         }
       }
     },
+    "GET /api/runs/{id}/checkpoints": {
+      "status": 200,
+      "response": {
+        "object": {
+          "checkpoints": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "at": "string",
+                  "files": "number",
+                  "label": "string",
+                  "skipped": "number",
+                  "took_ms": "number"
+                }
+              }
+            }
+          },
+          "restorable": "boolean",
+          "undoable": "boolean"
+        }
+      }
+    },
     "GET /api/search/status": {
       "status": 200,
       "response": {
@@ -5522,6 +5544,19 @@
           "error",
           "finished_at"
         ]
+      }
+    },
+    "POST /api/runs/{id}/restore": {
+      "status": 200,
+      "request": {
+        "object": {
+          "target": "string"
+        }
+      },
+      "response": {
+        "object": {
+          "files": "number"
+        }
       }
     },
     "POST /api/search": {

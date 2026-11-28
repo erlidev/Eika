@@ -1,5 +1,23 @@
 # Plan log
 
+## P4b-13 — Restore and pruning (2026-11-28)
+
+The session's status strip offers Restore files on a finished run (`RestoreFiles.tsx`),
+and Undo restore once the run was restored. `GET /api/runs/{id}/checkpoints` and
+`POST /api/runs/{id}/restore` (`{"target": "start"|"undo"}`) are the API; the server
+reads the commit from the `checkpoints` rows and calls `eikad`'s new `POST /restore`
+through `sandbox.Client.Restore`, which is off the `Executor` like `Checkpoint`. The
+daemon checkpoints the tree, brings back, reverts or removes only the recorded paths that
+differ from the target, and commits, all under the repository's lock; what a checkpoint
+leaves out is untouched. Migration 0043 allows the labels `before-restore` and `restore`.
+Pruning: a daily sweep deletes rows older than 30 days and `POST /prune` makes the oldest
+newer commit the root of each shadow history (git's `shallow` file, so commit ids are
+unchanged) and runs `gc --prune=now`. Tests: restore against real git (deleted, modified
+and added files, the left-out kinds, undo, a branch name and an unknown id refused), prune
+keeps ids and drops old commits, the server picks only recorded rows, the store prune.
+A slow checkpoint (over 2 s) is shown beside the button. Owner question 8 is new.
+`make smoke` for P4b-12 and P4b-13 runs together in P4b-16.
+
 ## P4b-12 — Checkpoints in eikad (2026-11-28)
 
 A run in a project (a worker's or a routine's) now has its tree committed to a shadow

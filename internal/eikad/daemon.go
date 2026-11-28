@@ -122,6 +122,8 @@ func (d *Daemon) routes() {
 	d.mux.HandleFunc("GET /stat", d.authed(d.handleStat))
 	d.mux.HandleFunc("GET /list", d.authed(d.handleList))
 	d.mux.HandleFunc("POST /checkpoint", d.authed(d.handleCheckpoint))
+	d.mux.HandleFunc("POST /restore", d.authed(d.handleRestore))
+	d.mux.HandleFunc("POST /prune", d.authed(d.handlePrune))
 	d.mux.HandleFunc("PUT /environment", d.authed(d.handleSetEnvironment))
 }
 

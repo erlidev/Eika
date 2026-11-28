@@ -110,6 +110,8 @@ func (s *Server) resourceRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/sessions/{id}/compact", s.handleCompact)
 	api.HandleFunc("POST /api/sessions/{id}/cancel", s.handleCancelSubagent)
 	api.HandleFunc("POST /api/runs/{id}/abort", s.handleAbortRun)
+	api.HandleFunc("GET /api/runs/{id}/checkpoints", s.handleRunCheckpoints)
+	api.HandleFunc("POST /api/runs/{id}/restore", s.handleRestoreRun)
 	api.HandleFunc("POST /api/questions/{id}/answer", s.handleAnswerQuestion)
 	api.HandleFunc("GET /api/tools", s.handleListTools)
 
