@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/erlidev/eika/internal/computer"
@@ -48,6 +49,42 @@ func (s *Server) handleListComputers(w http.ResponseWriter, r *http.Request) {
 		out = append(out, asComputer(cx))
 	}
 	writeJSON(w, s.log, http.StatusOK, computersResponse{Computers: out})
+}
+
+// computerLocks holds one lock for each computer, made when first asked for.
+// A lock serializes what must not interleave on that computer: a run claiming
+// it, an idle stop deciding it is unused and stopping it, a project read
+// borrowing it, a start of its container, and a change of its sandbox. The
+// claim and the stop are the pair that matters: a stop that has seen no run
+// must complete before a run can claim the computer, or the run would find its
+// container stopping under it. Different computers never wait on each other,
+// so one cold start, which waits up to a minute for the daemon, delays only
+// the runs that need that computer.
+//
+// When both are needed, take a computer's lock before homeMu.
+type computerLocks struct {
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+// lock takes the lock of a computer and returns the function that releases
+// it. The empty id, a chat's, names no computer and takes nothing.
+func (l *computerLocks) lock(id string) (unlock func()) {
+	if id == "" {
+		return func() {}
+	}
+	l.mu.Lock()
+	m := l.locks[id]
+	if m == nil {
+		if l.locks == nil {
+			l.locks = make(map[string]*sync.Mutex)
+		}
+		m = new(sync.Mutex)
+		l.locks[id] = m
+	}
+	l.mu.Unlock()
+	m.Lock()
+	return m.Unlock
 }
 
 // stopComputer stops the runs in a computer and then its container.

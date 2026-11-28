@@ -115,12 +115,6 @@ func (s *Server) EnsureHome(ctx context.Context) error {
 // does not, the row alone is updated, and EnsureHome creates the container
 // from it.
 func (s *Server) applyHomeSandbox(ctx context.Context) error {
-	// The same order runExecutor takes them in.
-	s.startMu.Lock()
-	defer s.startMu.Unlock()
-	s.homeMu.Lock()
-	defer s.homeMu.Unlock()
-
 	home, err := s.deps.Store.HomeComputer(ctx)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -128,6 +122,10 @@ func (s *Server) applyHomeSandbox(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The same order runExecutor takes them in.
+	defer s.computerLocks.lock(home.ID)()
+	s.homeMu.Lock()
+	defer s.homeMu.Unlock()
 	sandbox, err := s.homeSandbox(ctx)
 	if err != nil {
 		return err
@@ -217,8 +215,7 @@ func (s *Server) startComputer(ctx context.Context, cx store.Computer, host *com
 // gone, so a run makes it again over the volume. A computer that cannot be
 // started refuses the run, saying why.
 func (s *Server) runExecutor(ctx context.Context, id string) (executor.Executor, error) {
-	s.startMu.Lock()
-	defer s.startMu.Unlock()
+	defer s.computerLocks.lock(id)()
 	cx, err := s.deps.Store.Computer(ctx, id)
 	if err != nil {
 		return nil, err
@@ -257,9 +254,9 @@ func (s *Server) projectExecutor(ctx context.Context, sessionID string) (executo
 	if err != nil {
 		return nil, nil, err
 	}
-	s.startMu.Lock()
+	unlock := s.computerLocks.lock(home.ID)
 	release, err := s.runs.borrowComputer(sessionID, home.ID)
-	s.startMu.Unlock()
+	unlock()
 	if err != nil {
 		return nil, nil, err
 	}

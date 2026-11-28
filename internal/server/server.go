@@ -148,8 +148,8 @@ type Server struct {
 	inferenceMu     sync.Mutex
 	inferenceSynced bool
 
-	// homeMu makes EnsureHome take turns. startMu serializes computer use
-	// reservations, idle stops and starts for runs.
+	// homeMu makes EnsureHome take turns. computerLocks serializes, per
+	// computer, use reservations, idle stops and starts for runs.
 	homeMu sync.Mutex
 	// memoryMu makes EnsureMemory take turns.
 	memoryMu sync.Mutex
@@ -163,7 +163,9 @@ type Server struct {
 	// recorded id of the skills installer once known.
 	skillsMu sync.Mutex
 	skillsID atomic.Pointer[string]
-	startMu  sync.Mutex
+
+	// computerLocks hands out the lock of one computer's lifecycle.
+	computerLocks computerLocks
 
 	// loginMu makes sign-in attempts take turns, which bounds how fast a
 	// password can be guessed without locking its owner out.

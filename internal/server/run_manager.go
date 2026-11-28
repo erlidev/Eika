@@ -275,9 +275,9 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 		parent = ctx
 	}
 	runCtx, cancel := context.WithCancel(parent)
-	s.startMu.Lock()
+	unlock := s.computerLocks.lock(sess.ComputerID)
 	active, err := r.reserve(sessionID, sess.ComputerID, work, cancel)
-	s.startMu.Unlock()
+	unlock()
 	if err != nil {
 		cancel()
 		return store.Run{}, nil, err

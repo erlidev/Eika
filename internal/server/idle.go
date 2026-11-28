@@ -84,13 +84,13 @@ func (i *idleComputers) sweep(ctx context.Context, now time.Time) {
 	}
 	for _, cx := range i.idle(all, now, timeout) {
 		// Serialize the last check and stop with a project read acquiring its lease.
-		s.startMu.Lock()
+		unlock := s.computerLocks.lock(cx.ID)
 		if i.inUse(cx) {
-			s.startMu.Unlock()
+			unlock()
 			continue
 		}
 		_, err := s.changeState(ctx, cx, s.stopComputer)
-		s.startMu.Unlock()
+		unlock()
 		if err != nil {
 			s.log.Error("stop idle computer", "computer_id", cx.ID, "error", err)
 			continue
