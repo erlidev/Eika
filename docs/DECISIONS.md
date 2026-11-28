@@ -1925,6 +1925,13 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
   `Markdown` splits it at blank lines (`lib/markdownBlocks.ts`) and renders
   each settled block once; the finished answer renders whole, so it looks as
   it would have without the split.
+- **The main bundle holds Chat and the shell, and nothing else is loaded
+  before it is needed.** Every other page, the settings dialog, the setup and
+  the MCP callback are lazy chunks, and so is the syntax highlighter
+  (`lib/highlighting.ts`): its grammars were a fifth of the app's script and
+  most visits show no code with a named language. Code is plain until the
+  chunk arrives, which is a moment on the first such block of a visit. The
+  main bundle went from 1213 kB (361 kB gzipped) to 618 kB (187 kB).
 - **No polling**: TanStack Query invalidated by events;
   `refetchOnWindowFocus` off.
 - One WebSocket per page with reference-counted topics.

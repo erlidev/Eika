@@ -6,19 +6,13 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 
 import { ApiError } from "@/api/client";
 import { resetEventStream } from "@/api/stream";
 import { Shell } from "@/app/Shell";
 import { Splash } from "@/components/Splash";
-import { ActivityPage } from "@/features/activity";
-import { InboxPage } from "@/features/inbox";
-import { MemoryPage } from "@/features/memory";
-import { ProjectsPage } from "@/features/projects";
-import { SchedulesPage } from "@/features/schedules";
-import { SkillsPage } from "@/features/skills";
 import { ChatPage } from "@/features/chat";
 import {
   LoadFailedScreen,
@@ -27,9 +21,32 @@ import {
   useAuthStatus,
   useConnection,
 } from "@/features/connect";
-import { callbackPath, MCPCallbackScreen, useMCPSelection } from "@/features/mcp";
+import { callbackPath, useMCPSelection } from "@/features/mcp";
 import { setupComplete, useSettings, useSettingsDialog } from "@/features/settings";
-import { SetupWizard } from "@/features/setup";
+
+// The setup runs once and the callback once per sign-in, so neither is in the
+// main bundle.
+const SetupWizard = lazy(() =>
+  import("@/features/setup").then((m) => ({ default: m.SetupWizard })),
+);
+const MCPCallbackScreen = lazy(() =>
+  import("@/features/mcp/MCPCallbackScreen").then((m) => ({ default: m.MCPCallbackScreen })),
+);
+
+// Chat is what the app opens on and stays in the main bundle. The other pages
+// load when they are first visited; the shell shows a notice while they do.
+const ActivityPage = lazy(() =>
+  import("@/features/activity").then((m) => ({ default: m.ActivityPage })),
+);
+const InboxPage = lazy(() => import("@/features/inbox").then((m) => ({ default: m.InboxPage })));
+const MemoryPage = lazy(() => import("@/features/memory").then((m) => ({ default: m.MemoryPage })));
+const ProjectsPage = lazy(() =>
+  import("@/features/projects").then((m) => ({ default: m.ProjectsPage })),
+);
+const SchedulesPage = lazy(() =>
+  import("@/features/schedules").then((m) => ({ default: m.SchedulesPage })),
+);
+const SkillsPage = lazy(() => import("@/features/skills").then((m) => ({ default: m.SkillsPage })));
 
 export function App() {
   const connection = useConnection();
@@ -45,7 +62,7 @@ export function App() {
     client.removeQueries({ predicate: (query) => query.queryKey[0] !== "auth" });
   }, [connected, client]);
 
-  return connected ? <SignedIn /> : <SignedOut />;
+  return <Suspense fallback={<Splash />}>{connected ? <SignedIn /> : <SignedOut />}</Suspense>;
 }
 
 /** SignedOut offers setup to a new harness and sign-in to one that is set up. */

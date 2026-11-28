@@ -9,6 +9,5 @@ export {
   useSettings,
   useSystem,
 } from "@/features/settings/queries";
-export { SettingsDialog } from "@/features/settings/SettingsDialog";
 export { useSettingsDialog } from "@/features/settings/store";
 export { SystemCheck } from "@/features/settings/SystemCheck";

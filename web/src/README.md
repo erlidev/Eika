@@ -31,7 +31,8 @@ and the page in an `Outlet`. It fills `100dvh`, leaves room for the safe
 areas, and keeps the page above the on-screen keyboard
 (`lib/useViewportAnchor`). `app/HaltSlot.tsx` places the halt button (`features/halt`).
 `app/App.tsx` routes `/` to Chat (`features/chat`), the home session, and
-`/activity/:sessionId?` to Activity (`features/activity`).
+`/activity/:sessionId?` to Activity (`features/activity`). Every page but Chat
+is a lazy chunk, loaded on first visit behind the shell's `Suspense`.
 
 `app/theme.ts` is the colour scheme: it follows
 `prefers-color-scheme` until the user picks a side.

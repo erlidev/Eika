@@ -10,11 +10,12 @@ import { Check, Copy } from "lucide-react";
 import { Children, isValidElement, memo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Options } from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 
 import { RemoteImage } from "@/components/RemoteImage";
 import { Button } from "@/components/ui/button";
+import { hasFencedLanguage, useHighlighting } from "@/lib/highlighting";
+import type { Highlighting } from "@/lib/highlighting";
 import { remarkLineBreaks } from "@/lib/lineBreaks";
 import { splitBlocks } from "@/lib/markdownBlocks";
 import { cn } from "@/lib/utils";
@@ -128,9 +129,7 @@ const typedRemarkPlugins: Options["remarkPlugins"] = [remarkGfm, remarkLineBreak
 // Only a fence that names a language is highlighted. Guessing one means
 // trying every grammar, which costs tens of milliseconds for each token of a
 // streaming answer; a block without a language is plain.
-const rehypePlugins: Options["rehypePlugins"] = [
-  [rehypeHighlight, { detect: false, ignoreMissing: true }],
-];
+const highlightOptions = { detect: false, ignoreMissing: true };
 
 /**
  * prose is the transcript's typography. It is one list rather than a stack of
@@ -170,14 +169,19 @@ const prose = [
   "[&_img]:my-3 [&_img]:max-w-full [&_img]:rounded-md [&_img]:border",
 ].join(" ");
 
-type BlockProps = { text: string; lineBreaks: boolean };
+type BlockProps = {
+  text: string;
+  lineBreaks: boolean;
+  /** highlight is the highlighter once it has loaded; a block renders again when it arrives. */
+  highlight: Highlighting["rehypeHighlight"] | undefined;
+};
 
 /** Block renders one run of source. It is memoised on its text, so a settled block never renders again. */
-const Block = memo(function Block({ text, lineBreaks }: BlockProps) {
+const Block = memo(function Block({ text, lineBreaks, highlight }: BlockProps) {
   return (
     <ReactMarkdown
       remarkPlugins={lineBreaks ? typedRemarkPlugins : remarkPlugins}
-      rehypePlugins={rehypePlugins}
+      rehypePlugins={highlight === undefined ? [] : [[highlight, highlightOptions]]}
       components={components}
     >
       {text}
@@ -191,10 +195,11 @@ export function Markdown({
   lineBreaks = false,
   streaming = false,
 }: MarkdownProps) {
+  const highlight = useHighlighting(hasFencedLanguage(children))?.rehypeHighlight;
   return (
     <div className={cn(prose, className)}>
       {(streaming ? splitBlocks(children) : [children]).map((text, i) => (
-        <Block key={i} text={text} lineBreaks={lineBreaks} />
+        <Block key={i} text={text} lineBreaks={lineBreaks} highlight={highlight} />
       ))}
     </div>
   );

@@ -23,6 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { ComposerMode } from "@/features/session/preferences";
 import { closeFence, indent, newline } from "@/lib/markdownEditing";
 import type { TextEdit } from "@/lib/markdownEditing";
+import { hasFencedLanguage, useHighlighting } from "@/lib/highlighting";
 import { markdownSource } from "@/lib/markdownSource";
 import type { SourceKind } from "@/lib/markdownSource";
 import { cn } from "@/lib/utils";
@@ -94,7 +95,10 @@ export function MarkdownField({
   ...props
 }: MarkdownFieldProps) {
   const mirror = useRef<HTMLDivElement>(null);
-  const spans = useMemo(() => markdownSource(value), [value]);
+  // The spans are drawn again when the highlighter arrives.
+  const highlighter = useHighlighting(hasFencedLanguage(value));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the highlighter is read from the module, and its arrival is the dependency.
+  const spans = useMemo(() => markdownSource(value), [value, highlighter]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // An input method ends its composition with Enter. Acting on it would

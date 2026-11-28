@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { loadHighlighting } from "@/lib/highlighting";
 import { markdownSource, openFence } from "@/lib/markdownSource";
 
 /**
@@ -12,6 +13,10 @@ function runs(source: string): string[] {
     return s.kinds.length === 0 ? s.text : `${s.kinds.join("+")}${token}:${s.text}`;
   });
 }
+
+beforeAll(async () => {
+  await loadHighlighting();
+});
 
 describe("markdownSource", () => {
   const cases: { name: string; in: string; out: string[] }[] = [
