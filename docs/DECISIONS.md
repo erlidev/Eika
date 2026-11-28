@@ -826,6 +826,33 @@ labelled session's `web_fetch` and `bash`. Design: `design/sentry.md`.
   hold the earliest result back until the slowest call is done, and the
   `agent.Store` wrappers each act per message).
 
+### Hot-path writes
+
+- **A model call is recorded behind the run.** `agent.record` asks a
+  `HeadRecorder` for the session's head entry in the run's own goroutine, since
+  it moves when the reply is stored, and hands the rest (counting the
+  reasoning, encoding the sections and tools, the insert) to a goroutine
+  chained after the previous record. `Run` waits for the chain before it
+  returns, so a normal end loses nothing; a process that dies mid-run can lose
+  the record of its last calls, which are for inspection only. The record no
+  longer reads the session row: the agent name comes from the run's definition
+  and the head from a one-column read. `RecordModelCall` returns the row
+  without its large documents. Rejected: tracking the head in the session
+  store (a snapshot refresh and the wake-up path write entries it cannot see);
+  storing sections and tools once per change (a schema change for a saving
+  nobody asked for).
+- **An entry is appended in one round trip.** `AppendEntry` and `AppendEntries`
+  send the row lock, the inserts and the head update as one pgx batch, which
+  the server runs as one transaction in that order, so `max(seq) + 1` and the
+  head are read after the lock exactly as before. Rejected: a single CTE
+  statement (its `max(seq)` subquery uses the statement's snapshot, taken before
+  the lock wait, so two writers could pick the same number). Parallel tool
+  results are stored one entry at a time, as each becomes next in call order.
+- **A session loads with one read of its row.** `session.Store.Load` passes the
+  row to `Store.PathToHead` instead of reading it again.
+- **Tool schemas and their sizes are built once per registry** for an agent,
+  not for every request.
+
 ### The stall timeout
 
 - **An attempt that receives no bytes for as long as it is allowed is aborted

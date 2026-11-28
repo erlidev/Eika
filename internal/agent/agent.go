@@ -164,6 +164,16 @@ type Agent struct {
 	tools      *tool.Registry
 	location   *time.Location
 
+	// recordMu guards recordTail, the channel that closes when the last record
+	// handed to behindRun has been written.
+	recordMu   sync.Mutex
+	recordTail chan struct{}
+
+	// schemaMu guards schemas, the tool schemas of each registry the agent has
+	// built a request from.
+	schemaMu sync.Mutex
+	schemas  map[*tool.Registry][]ToolSchema
+
 	mu sync.Mutex
 	// accepting is guarded by mu. Closing it in the same critical section
 	// that checks both queues prevents a message from being accepted after
@@ -276,6 +286,7 @@ func (a *Agent) Run(ctx context.Context, s *Session, userMessage provider.Messag
 	a.accepting = true
 	a.mu.Unlock()
 	defer a.closeQueues()
+	defer a.flushRecords()
 	a.seedCounter(ctx, s, a.prompt())
 
 	first := a.stamp(userMessage)

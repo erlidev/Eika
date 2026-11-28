@@ -250,11 +250,31 @@ func (a *Agent) baseWith(prompt []Section, tools *tool.Registry) Context {
 		},
 	}
 	if tools != nil {
-		for _, def := range tools.Schemas() {
-			c.Tools = append(c.Tools, ToolSchema{ToolDef: def, Source: sourceOf(def.Name), Tokens: ToolTokens(def)})
-		}
+		c.Tools = a.toolSchemas(tools)
 	}
 	return c
+}
+
+// toolSchemas lists tools as a request offers them, with their sizes. A model
+// call and each prediction around it build the request from the registry, and
+// encoding every schema to size it is the same work each time, so it is done
+// once per registry. A registry is complete before an agent offers it: a tool
+// registered afterwards is not seen by this agent.
+func (a *Agent) toolSchemas(tools *tool.Registry) []ToolSchema {
+	a.schemaMu.Lock()
+	defer a.schemaMu.Unlock()
+	schemas, ok := a.schemas[tools]
+	if !ok {
+		schemas = []ToolSchema{}
+		for _, def := range tools.Schemas() {
+			schemas = append(schemas, ToolSchema{ToolDef: def, Source: sourceOf(def.Name), Tokens: ToolTokens(def)})
+		}
+		if a.schemas == nil {
+			a.schemas = map[*tool.Registry][]ToolSchema{}
+		}
+		a.schemas[tools] = schemas
+	}
+	return slices.Clone(schemas)
 }
 
 // ToolTokens estimates the size of one tool definition as JSON, as a
@@ -313,19 +333,34 @@ func withoutImages(m provider.Message) provider.Message {
 }
 
 // Recorder keeps a record of the model calls a run makes, so a client can
-// see exactly what each one sent. Record is called once for every model call
-// that returned a response, however many attempts that took, and before the
-// next call. By then every message the call sent is in the Store and its
-// reply is not, so the session's newest stored message, the head of its
-// session tree, is the one the call's conversation ended at. A call that
-// fails is not recorded: the messages only it sent are taken back out of the
+// see exactly what each one sent. It is asked about every model call that
+// returned a response, however many attempts that took. A call that fails is
+// not recorded: the messages only it sent are taken back out of the
 // conversation, so nothing stored marks where it ended.
+//
+// Record is called from another goroutine, in the order of the calls, shortly
+// after the call finished; the run does not end before every Record has
+// returned.
 type Recorder interface {
 	Record(ctx context.Context, c ModelCall) error
 }
 
+// HeadRecorder is a Recorder that keeps where each call's conversation ended.
+// Head is called as the call finishes, in the run's own goroutine: every
+// message the call sent is in the Store and its reply is not, so the session's
+// newest stored message, the head of its session tree, is the one the call's
+// conversation ended at. Its answer is ModelCall.EntryID.
+type HeadRecorder interface {
+	Recorder
+	// Head returns the id of the newest entry stored for the session.
+	Head(ctx context.Context, sessionID string) (string, error)
+}
+
 // ModelCall is one finished model call, as a Recorder receives it.
 type ModelCall struct {
+	// EntryID is the session entry the call's conversation ended at, which a
+	// HeadRecorder names and any other Recorder leaves empty.
+	EntryID string
 	// RunID is the turn that made the call: the run_id of its events and of
 	// its reply's metrics.
 	RunID string
@@ -374,19 +409,65 @@ const (
 // inspection and the conversation it describes is already stored, so a
 // failure to keep one is logged and the run goes on. It outlives a run
 // cancelled after the response arrived, as the stored messages do.
+//
+// Only the head of the session is asked for here, because it moves as soon as
+// the reply is stored. Counting the reasoning and writing the record, which
+// holds the whole request, happen behind the run, one record after another;
+// flushRecords waits for them.
 func (a *Agent) record(ctx context.Context, s *Session, runID string, c Context, resp response, count counted) {
 	if a.opts.Recorder == nil {
 		return
 	}
-	recordCtx, cancel := terminal(ctx)
-	defer cancel()
+	var head string
+	if hr, ok := a.opts.Recorder.(HeadRecorder); ok {
+		headCtx, cancel := terminal(ctx)
+		var err error
+		head, err = hr.Head(headCtx, s.ID)
+		cancel()
+		if err != nil {
+			a.opts.Logger.Error("record model call", "session_id", s.ID, "run_id", runID, "error", err)
+			return
+		}
+	}
 	call := ModelCall{
-		RunID: runID, SessionID: s.ID, Context: c, Usage: resp.usage,
+		EntryID: head,
+		RunID:   runID, SessionID: s.ID, Context: c, Usage: resp.usage,
 		Prediction: count.prediction, Drift: count.drift, ContextWindow: a.opts.ContextWindow,
 		Queue: resp.queue, Timings: resp.timings,
 	}
-	call.Reasoning, call.ReasoningSource = a.reasoningTokens(recordCtx, resp)
-	if err := a.opts.Recorder.Record(recordCtx, call); err != nil {
-		a.opts.Logger.Error("record model call", "session_id", s.ID, "run_id", runID, "error", err)
+	a.behindRun(func() {
+		recordCtx, cancel := terminal(ctx)
+		defer cancel()
+		call.Reasoning, call.ReasoningSource = a.reasoningTokens(recordCtx, resp)
+		if err := a.opts.Recorder.Record(recordCtx, call); err != nil {
+			a.opts.Logger.Error("record model call", "session_id", s.ID, "run_id", runID, "error", err)
+		}
+	})
+}
+
+// behindRun runs job in a goroutine of its own, after every job handed to it
+// before.
+func (a *Agent) behindRun(job func()) {
+	done := make(chan struct{})
+	a.recordMu.Lock()
+	prev := a.recordTail
+	a.recordTail = done
+	a.recordMu.Unlock()
+	go func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		job()
+	}()
+}
+
+// flushRecords waits for the records of the run so far to be written.
+func (a *Agent) flushRecords() {
+	a.recordMu.Lock()
+	tail := a.recordTail
+	a.recordMu.Unlock()
+	if tail != nil {
+		<-tail
 	}
 }

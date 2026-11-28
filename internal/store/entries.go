@@ -237,10 +237,16 @@ func (s *Store) SessionPath(ctx context.Context, sessionID string) ([]Entry, err
 	if err != nil {
 		return nil, err
 	}
+	return s.PathToHead(ctx, sess)
+}
+
+// PathToHead is SessionPath for a caller that has read the session already: it
+// returns the entries from sess's root down to the head the row names.
+func (s *Store) PathToHead(ctx context.Context, sess Session) ([]Entry, error) {
 	if sess.HeadEntryID == "" {
 		return nil, nil
 	}
-	return s.queryEntries(ctx, "read path of session "+sessionID, pathQuery, sess.HeadEntryID)
+	return s.queryEntries(ctx, "read path of session "+sess.ID, pathQuery, sess.HeadEntryID)
 }
 
 // pathQuery walks parent pointers up from one entry and returns the branch it

@@ -59,7 +59,7 @@ func (s *Store) Load(ctx context.Context, sessionID string) (*agent.Session, err
 	if err != nil {
 		return nil, err
 	}
-	path, err := s.tree.Path(ctx, sessionID)
+	path, err := s.tree.PathTo(ctx, sess)
 	if err != nil {
 		return nil, err
 	}
