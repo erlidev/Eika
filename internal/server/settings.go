@@ -549,85 +549,71 @@ func (s *Server) screenSettings(ctx context.Context) (float64, bool, error) {
 	return parseScreenSettings(rows, s.cfg.ScreenThreshold)
 }
 
+// storedSetting returns the raw value a setting holds, and false when the key
+// is missing or JSON null, which both mean "use the default". Unlike
+// readSetting it leaves decoding, and what a malformed value means, to the
+// caller.
+func (s *Server) storedSetting(ctx context.Context, key string) (json.RawMessage, bool, error) {
+	setting, err := s.deps.Store.Setting(ctx, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return setting.Value, string(setting.Value) != "null", nil
+}
+
 // memoryScreenThreshold is the threshold for a memory write: the stored
 // memory_screen_threshold, else the deployment's.
 func (s *Server) memoryScreenThreshold(ctx context.Context) (float64, error) {
-	rows, err := s.deps.Store.Settings(ctx)
-	if err != nil {
-		return 0, err
-	}
 	threshold := s.cfg.MemoryScreenThreshold
-	for _, row := range rows {
-		if row.Key == settingMemoryScreenThreshold && string(row.Value) != "null" {
-			if err := json.Unmarshal(row.Value, &threshold); err != nil {
-				return 0, err
-			}
-		}
+	value, ok, err := s.storedSetting(ctx, settingMemoryScreenThreshold)
+	if err != nil || !ok {
+		return threshold, err
 	}
-	return threshold, nil
+	return threshold, json.Unmarshal(value, &threshold)
 }
 
 // watchThreshold is the stored watch_threshold, else the default.
 func (s *Server) watchThreshold(ctx context.Context) (float64, error) {
-	rows, err := s.deps.Store.Settings(ctx)
-	if err != nil {
-		return 0, err
-	}
 	threshold := sentry.DefaultWatchThreshold
-	for _, row := range rows {
-		if row.Key == settingWatchThreshold && string(row.Value) != "null" {
-			if err := json.Unmarshal(row.Value, &threshold); err != nil {
-				return 0, err
-			}
-		}
+	value, ok, err := s.storedSetting(ctx, settingWatchThreshold)
+	if err != nil || !ok {
+		return threshold, err
 	}
-	return threshold, nil
+	return threshold, json.Unmarshal(value, &threshold)
 }
 
 // sensitiveList is the stored sensitive_list, else the starting value.
 func (s *Server) sensitiveList(ctx context.Context) ([]string, error) {
-	rows, err := s.deps.Store.Settings(ctx)
-	if err != nil {
+	value, ok, err := s.storedSetting(ctx, settingSensitiveList)
+	if err != nil || !ok {
+		return sentry.DefaultSensitiveList, err
+	}
+	var entries []string
+	if err := json.Unmarshal(value, &entries); err != nil {
 		return nil, err
 	}
-	for _, row := range rows {
-		if row.Key == settingSensitiveList && string(row.Value) != "null" {
-			var entries []string
-			if err := json.Unmarshal(row.Value, &entries); err != nil {
-				return nil, err
-			}
-			return entries, nil
-		}
-	}
-	return sentry.DefaultSensitiveList, nil
+	return entries, nil
 }
 
 // sinkLimits is the stored sink_limits, else the starting values.
 func (s *Server) sinkLimits(ctx context.Context) (sentry.SinkLimits, error) {
-	rows, err := s.deps.Store.Settings(ctx)
-	if err != nil {
-		return sentry.SinkLimits{}, err
+	value, ok, err := s.storedSetting(ctx, settingSinkLimits)
+	if err != nil || !ok {
+		return sentry.DefaultSinkLimits, err
 	}
-	for _, row := range rows {
-		if row.Key == settingSinkLimits && string(row.Value) != "null" {
-			return sentry.ParseSinkLimits(row.Value)
-		}
-	}
-	return sentry.DefaultSinkLimits, nil
+	return sentry.ParseSinkLimits(value)
 }
 
 // tripwires is the stored tripwires setting, else every tripwire off.
 func (s *Server) tripwires(ctx context.Context) (trip.Settings, error) {
-	rows, err := s.deps.Store.Settings(ctx)
-	if err != nil {
-		return trip.Settings{}, err
+	value, ok, err := s.storedSetting(ctx, settingTripwires)
+	if err != nil || !ok {
+		return trip.Settings{BlockedLimit: trip.DefaultBlockedLimit}, err
 	}
-	for _, row := range rows {
-		if row.Key == settingTripwires && string(row.Value) != "null" {
-			return trip.Parse(row.Value)
-		}
-	}
-	return trip.Settings{BlockedLimit: trip.DefaultBlockedLimit}, nil
+	return trip.Parse(value)
 }
 
 func parseScreenSettings(rows []store.Setting, defaultThreshold float64) (float64, bool, error) {

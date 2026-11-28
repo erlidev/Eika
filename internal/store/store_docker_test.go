@@ -88,6 +88,31 @@ func TestSetSettingsWritesAllOrNothing(t *testing.T) {
 	}
 }
 
+func TestSettingReadsFollowWrites(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+
+	if _, err := st.Setting(ctx, "a"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("Setting before any write: err = %v, want ErrNotFound", err)
+	}
+	if err := st.SetSettings(ctx, map[string]json.RawMessage{"a": json.RawMessage(`1`)}); err != nil {
+		t.Fatalf("SetSettings: %v", err)
+	}
+	// Both reads are served from memory by now; a write must still show.
+	if got, err := st.Setting(ctx, "a"); err != nil || string(got.Value) != "1" {
+		t.Fatalf("Setting = %s, %v; want 1", got.Value, err)
+	}
+	if err := st.SetSettings(ctx, map[string]json.RawMessage{"a": json.RawMessage(`2`), "b": json.RawMessage(`3`)}); err != nil {
+		t.Fatalf("SetSettings: %v", err)
+	}
+	if got, err := st.Setting(ctx, "a"); err != nil || string(got.Value) != "2" {
+		t.Errorf("Setting after a write = %s, %v; want 2", got.Value, err)
+	}
+	if all, err := st.Settings(ctx); err != nil || len(all) != 2 {
+		t.Errorf("Settings after a write = %v, %v; want both keys", all, err)
+	}
+}
+
 func TestAbortRunningRunsClosesRowsFromAnEarlierProcess(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := t.Context()
