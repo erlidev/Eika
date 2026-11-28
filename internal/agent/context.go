@@ -378,7 +378,7 @@ func (a *Agent) record(ctx context.Context, s *Session, runID string, c Context,
 	if a.opts.Recorder == nil {
 		return
 	}
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalWriteTimeout)
+	recordCtx, cancel := terminal(ctx)
 	defer cancel()
 	call := ModelCall{
 		RunID: runID, SessionID: s.ID, Context: c, Usage: resp.usage,

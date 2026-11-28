@@ -298,6 +298,87 @@ func (a *Agent) Run(ctx context.Context, s *Session, userMessage provider.Messag
 	}
 }
 
+// delivery follows the user-side messages of one turn that are in the
+// conversation but not yet in the store, and where each came from. The model
+// call needs them in the conversation, so they are put there first. A turn that
+// never gets a response takes them out again and hands the messages that came
+// from a queue back to it, so that the queued copies are not replayed twice.
+type delivery struct {
+	a *Agent
+	s *Session
+	// mark is the conversation index of the first undelivered message, or -1.
+	// A compaction moves it, so the model call holds a pointer to it.
+	mark    int
+	pending []provider.Message
+	// first are the messages the turn started with, and origin the queue they
+	// came from, nil when none did. steered are the messages taken from the
+	// steering queue in between.
+	first   []provider.Message
+	origin  *queue
+	steered []provider.Message
+}
+
+func newDelivery(a *Agent, s *Session, msgs []provider.Message, origin *queue) *delivery {
+	return &delivery{a: a, s: s, mark: -1, first: msgs, origin: origin}
+}
+
+// add puts m in the conversation, undelivered.
+func (d *delivery) add(m provider.Message) {
+	if d.mark < 0 {
+		d.mark = d.s.Conversation.Len()
+	}
+	d.s.Conversation.Append(m)
+	d.pending = append(d.pending, m)
+}
+
+// steer adds the steering messages that arrived since the last model call.
+func (d *delivery) steer() {
+	for _, m := range d.a.drainSteering() {
+		if d.a.opts.RefreshMessage != nil {
+			m = d.a.opts.RefreshMessage(m)
+		}
+		d.add(m)
+		d.steered = append(d.steered, m)
+	}
+}
+
+// restore keeps the durably stored prefix of the undelivered messages and takes
+// back the rest. Queue messages in the rest return to the queue they came from.
+func (d *delivery) restore(stored int) {
+	if d.mark >= 0 {
+		d.s.Conversation.Truncate(d.mark + stored)
+	}
+	d.pending, d.mark = nil, -1
+	originStored := min(stored, len(d.first))
+	if d.origin != nil && originStored < len(d.first) {
+		d.origin.unshift(d.first[originStored:])
+	}
+	steeringStored := max(stored-len(d.first), 0)
+	if steeringStored < len(d.steered) {
+		d.a.steering.unshift(d.steered[steeringStored:])
+	}
+	d.first, d.steered, d.origin = nil, nil, nil
+}
+
+// commit stores the undelivered messages, which the model has now seen. The
+// final delivery check can update their contexts while the call waits for its
+// inference lease, so what is stored is exactly what was sent. A message that
+// cannot be stored takes it and every later one back out.
+func (d *delivery) commit(ctx context.Context, runID string) error {
+	if d.mark >= 0 {
+		copy(d.pending, d.s.Conversation.Messages()[d.mark:])
+	}
+	for i, m := range d.pending {
+		if err := d.a.store(ctx, d.s, runID, m); err != nil {
+			d.restore(i)
+			return err
+		}
+	}
+	d.pending, d.mark = nil, -1
+	d.first, d.steered, d.origin = nil, nil, nil
+	return nil
+}
+
 // turn runs one assistant turn: deliver msgs, then alternate model calls and
 // tool calls until the model stops asking for tools. g follows the run
 // against its limits. origin is the queue msgs came from, so that an aborted
@@ -307,18 +388,7 @@ func (a *Agent) Run(ctx context.Context, s *Session, userMessage provider.Messag
 // their queues.
 func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.Message, origin *queue) error {
 	runID := newRunID()
-	// Undelivered messages are in the conversation, because the model call
-	// needs them, but not yet in the store. A turn that never gets a response
-	// takes them out again, so that the queued copies are not replayed twice.
-	pendingMark := -1
-	var pending []provider.Message
-	addPending := func(m provider.Message) {
-		if pendingMark < 0 {
-			pendingMark = s.Conversation.Len()
-		}
-		s.Conversation.Append(m)
-		pending = append(pending, m)
-	}
+	d := newDelivery(a, s, msgs, origin)
 	texts := make([]string, 0, len(msgs))
 	var images []provider.Image
 	for i, m := range msgs {
@@ -326,7 +396,7 @@ func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.
 			m = a.opts.RefreshMessage(m)
 			msgs[i] = m
 		}
-		addPending(m)
+		d.add(m)
 		if m.Content != "" {
 			texts = append(texts, m.Content)
 		}
@@ -340,71 +410,33 @@ func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.
 		Images:     images,
 	})
 
-	var steered []provider.Message
 	var gen generation
-	// restoreFrom keeps the durably stored prefix and takes back the suffix.
-	// Queue messages in the suffix return to the queue they came from.
-	restoreFrom := func(stored int) {
-		if pendingMark >= 0 {
-			s.Conversation.Truncate(pendingMark + stored)
-		}
-		pending, pendingMark = nil, -1
-		originStored := min(stored, len(msgs))
-		if origin != nil && originStored < len(msgs) {
-			origin.unshift(msgs[originStored:])
-		}
-		steeringStored := max(stored-len(msgs), 0)
-		if steeringStored < len(steered) {
-			a.steering.unshift(steered[steeringStored:])
-		}
-		msgs, steered, origin = nil, nil, nil
-	}
-
 	for {
 		// The limits are checked before steering is taken from its queue, so a
 		// message that arrived while the last tool ran stays queued for the run
 		// that continues, and not half-delivered.
 		if reason := g.stop(a.opts.Clock(), a.opts.Limits); reason != "" {
-			restoreFrom(0)
+			d.restore(0)
 			a.endTurn(ctx, s, runID, reason, &gen)
 			a.opts.Logger.Info("run stopped at its limit",
 				"session_id", s.ID, "run_id", runID, "reason", reason, "model_calls", g.calls)
 			return errRunLimit
 		}
-		for _, m := range a.drainSteering() {
-			if a.opts.RefreshMessage != nil {
-				m = a.opts.RefreshMessage(m)
-			}
-			addPending(m)
-			steered = append(steered, m)
-		}
+		d.steer()
 		if err := ctx.Err(); err != nil {
-			restoreFrom(0)
+			d.restore(0)
 			return a.fail(ctx, s, runID, fmt.Errorf("run turn: %w", err))
 		}
 
 		g.calls++
-		resp, sent, count, err := a.call(ctx, s, runID, &gen, &pendingMark)
+		resp, sent, count, err := a.call(ctx, s, runID, &gen, &d.mark)
 		if err != nil {
-			restoreFrom(0)
+			d.restore(0)
 			return a.fail(ctx, s, runID, err)
 		}
-		// The final delivery check can update unstored message contexts while
-		// the call waits for its inference lease. Store exactly what was sent.
-		if pendingMark >= 0 {
-			messages := s.Conversation.Messages()
-			copy(pending, messages[pendingMark:])
+		if err := d.commit(ctx, runID); err != nil {
+			return a.fail(ctx, s, runID, err)
 		}
-		// The model has seen the pending messages; they are delivered for
-		// good and can be persisted.
-		for i, m := range pending {
-			if err := a.store(ctx, s, runID, m); err != nil {
-				restoreFrom(i)
-				return a.fail(ctx, s, runID, err)
-			}
-		}
-		pending, pendingMark = nil, -1
-		msgs, steered, origin = nil, nil, nil
 		// Everything the call sent is stored and its reply is not yet, which
 		// is the moment Recorder promises.
 		a.record(ctx, s, runID, sent, resp, count)
@@ -419,16 +451,12 @@ func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.
 				Timings:       gen.reported(),
 			}
 		}
-		appendReply := a.append
-		if len(reply.ToolCalls) != 0 {
-			appendReply = a.appendTerminal
-		}
 		// A cut-off response can leave nothing behind: a tool call that ran
 		// out of room before it produced any prose. An empty assistant turn
 		// tells the model nothing and some endpoints refuse to be sent one,
 		// so the turn ends on the stop reason alone.
 		if !empty(reply) {
-			if err := appendReply(ctx, s, runID, reply); err != nil {
+			if err := a.appendReply(ctx, s, runID, reply); err != nil {
 				return err
 			}
 		}
@@ -440,22 +468,34 @@ func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.
 			return nil
 		}
 		for i, call := range reply.ToolCalls {
-			if err := ctx.Err(); err != nil {
-				err = fmt.Errorf("run turn: %w", err)
-				err = errors.Join(err, a.abandonToolCalls(ctx, s, runID, reply.ToolCalls[i:], err))
-				return a.fail(ctx, s, runID, err)
-			}
-			result, err := a.callTool(ctx, s, runID, g, call)
-			if err != nil {
-				err = errors.Join(err, a.abandonToolCalls(ctx, s, runID, reply.ToolCalls[i:], err))
-				return a.fail(ctx, s, runID, err)
-			}
-			if err := a.appendTerminal(ctx, s, runID, result); err != nil {
+			if err := a.runToolCall(ctx, s, runID, g, call); err != nil {
 				err = errors.Join(err, a.abandonToolCalls(ctx, s, runID, reply.ToolCalls[i:], err))
 				return a.fail(ctx, s, runID, err)
 			}
 		}
 	}
+}
+
+// appendReply records the model's reply. One that asks for tool calls must
+// reach the store even when the run is cancelled, since a stored tool call
+// needs a result.
+func (a *Agent) appendReply(ctx context.Context, s *Session, runID string, reply provider.Message) error {
+	if len(reply.ToolCalls) != 0 {
+		return a.appendTerminal(ctx, s, runID, reply)
+	}
+	return a.append(ctx, s, runID, reply)
+}
+
+// runToolCall runs one tool call and records its result.
+func (a *Agent) runToolCall(ctx context.Context, s *Session, runID string, g *guard, call provider.ToolCall) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("run turn: %w", err)
+	}
+	result, err := a.callTool(ctx, s, runID, g, call)
+	if err != nil {
+		return err
+	}
+	return a.appendTerminal(ctx, s, runID, result)
 }
 
 // endTurn reports a turn that ended, and why, as turn.end.
@@ -475,7 +515,7 @@ func (a *Agent) endTurn(ctx context.Context, s *Session, runID, stop string, gen
 // in an assistant message needs a result, or the next request to the model is
 // malformed and the session cannot be resumed.
 func (a *Agent) abandonToolCalls(ctx context.Context, s *Session, runID string, calls []provider.ToolCall, cause error) error {
-	terminalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalWriteTimeout)
+	terminalCtx, cancel := terminal(ctx)
 	defer cancel()
 	var joined error
 	for _, c := range calls {
@@ -695,9 +735,15 @@ func (a *Agent) gate(ctx context.Context, s *Session, runID string, c provider.T
 // appendTerminal records a terminal tool result on a context that survives a
 // run cancellation. A stored assistant tool call must always have one result.
 func (a *Agent) appendTerminal(ctx context.Context, s *Session, runID string, m provider.Message) error {
-	terminalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), terminalWriteTimeout)
+	terminalCtx, cancel := terminal(ctx)
 	defer cancel()
 	return a.append(terminalCtx, s, runID, m)
+}
+
+// terminal returns a context for writes that must outlive the cancellation of
+// the run they close: its values, a bounded time, and no cancellation.
+func terminal(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), terminalWriteTimeout)
 }
 
 // drainSteering atomically takes the steering accepted before this check.
