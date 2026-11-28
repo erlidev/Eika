@@ -172,8 +172,9 @@ func TestSetSessionHeadIsGuarded(t *testing.T) {
 	}
 }
 
-// Every append takes the session row lock, so concurrent writers leave one
-// chain with dense sequence numbers, whatever order they ran in.
+// Every append takes the session row lock, so concurrent writers, single
+// appends and batches alike, leave one chain with dense sequence numbers and
+// the head at its end, whatever order they ran in.
 func TestConcurrentAppendsKeepOneChain(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := t.Context()
@@ -182,18 +183,26 @@ func TestConcurrentAppendsKeepOneChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	const writers = 20
+	entry := store.Entry{Kind: store.KindUser, Payload: json.RawMessage(`{"content":"x"}`)}
 	var wg sync.WaitGroup
-	for range writers {
+	for i := range writers {
 		wg.Go(func() {
-			if _, err := st.AppendEntry(ctx, sess.ID, store.Entry{Kind: store.KindUser, Payload: json.RawMessage(`{"content":"x"}`)}); err != nil {
+			var err error
+			if i%2 == 0 {
+				_, err = st.AppendEntry(ctx, sess.ID, entry)
+			} else {
+				err = st.AppendEntries(ctx, sess.ID, entry, entry)
+			}
+			if err != nil {
 				t.Errorf("concurrent append: %v", err)
 			}
 		})
 	}
 	wg.Wait()
+	const total = writers/2 + writers
 	path, err := st.SessionPath(ctx, sess.ID)
-	if err != nil || len(path) != writers {
-		t.Fatalf("SessionPath = %d entries, %v; want one chain of %d", len(path), err, writers)
+	if err != nil || len(path) != total {
+		t.Fatalf("SessionPath = %d entries, %v; want one chain of %d", len(path), err, total)
 	}
 	parent := ""
 	for i, e := range path {
