@@ -136,6 +136,8 @@ type Server struct {
 	notifications *notifications
 	// counters keeps each session's token counter across its runs.
 	counters *sessionCounters
+	// rescreen gives pending memories a second look when the guard returns.
+	rescreen *memoryRescreen
 	// titles names untitled sessions after their first message.
 	titles *titles
 	// idle stops the running computers no run has used for a while.
@@ -212,6 +214,9 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 				}
 				s.notifications.send(message)
 			}
+			if up {
+				s.rescreen.trigger() // the gate calls this under its lock: trigger only starts a goroutine
+			}
 		}
 		o.Canary = s.canary.get
 		o.Halter = func(ctx context.Context, reason string) error {
@@ -237,6 +242,7 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 		})
 	}
 	s.titles = newTitles(s)
+	s.rescreen = newMemoryRescreen(s.rescreenPendingMemories)
 	s.idle = newIdleComputers(s)
 	s.routes()
 	return s
@@ -308,6 +314,7 @@ func (s *Server) Close() {
 	s.runs.stopAll()
 	s.notifications.close()
 	s.titles.stop()
+	s.rescreen.close()
 }
 
 // Reconcile repairs interrupted sessions and recorded computer states.
