@@ -3228,3 +3228,48 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   the public-address client, and, like the fetch client, it dials the hosts of
   `fetch_fixture_hosts` on private addresses. A deployment sets none; `make smoke`
   sets `model`, which is how it records the one push of a held run.
+
+## Server subsystems own their state
+
+`internal/server` had one `Server` struct carrying about thirty fields and 300
+methods: every mutex and cache of every subsystem hung off it, so nothing said
+which lock guarded what or which handlers shared state. The target shape is
+that each subsystem is a type in the package that owns its fields and its
+locks, and `Server` is the composition root plus the HTTP adapters.
+
+- **Types in `internal/server`, not sub-packages.** A subsystem needs the
+  `Deps` bundle, the wire errors (`conflictf`, `invalidf`), the settings
+  readers and a handful of its neighbours. A sub-package would have to import
+  `server` back, which `internal/imports_test.go` forbids, or re-declare all of
+  that behind interfaces for no second implementation. The existing subsystems
+  (`runs`, `notices`, `titles`, `idleComputers`) already take this shape, so no
+  boundary changes.
+- **What moved.**
+  - `computerFleet` owns the home computer and the lifecycle of every computer
+    row: `startMu` (computer use reservations, idle stops, starts), `homeMu`,
+    the egress proxy token cache and the idle stopper. `EnsureHome`, the
+    sandbox settings, `runExecutor`, `changeState`, reconciliation and
+    `EgressPolicy` are its methods.
+  - `privateComputer` is the one implementation of the two computers that have
+    no row (memory, skills installer): the recorded id, its lock and how it is
+    made, started and recognised. `memoryHost` and `skillsHost` add what each
+    publishes once recovered (the memory writer, the skill installer).
+  - `runs` also owns the session token counters and the title namer, which
+    only the run builder and the context endpoints used.
+  - `inferencePools` owns the queue, its lock and whether it has been described
+    from the store; `passwordWork` owns the lock that serialises password
+    hashing and checking.
+- **What stays on `Server`.** Route handlers and wire types: one file per
+  resource, calling the subsystem. Where a subsystem needs a neighbour it holds
+  a pointer to it (the fleet to `runs`, the hosts to the fleet's egress cache),
+  never to `Server`, except the existing `runs`, `notices`, `titles` and
+  `idleComputers`, which keep their back-reference.
+- **A run is built in steps.** `runs.launch` is a build (read the session,
+  configure, make the agent) followed by a start (record the row, hand over
+  queued messages, begin the goroutine). The reservation that holds the session
+  in between is released by one deferred call.
+- **Events are encoded once.** The stream handler encodes an event for the
+  first subscriber that writes it and the other connections reuse the bytes
+  (`encodedEvents`, a few recent events keyed by the event's identity). The
+  cleaner home for this is the bus itself, where each subscriber would be
+  handed the encoded form; that waits until the event package is free to change.
