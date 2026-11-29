@@ -274,17 +274,8 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 		return store.Run{}, nil, err
 	}
 
-	// The run is not bound to the request: the client gets its answer as
-	// soon as the run starts and follows the rest on the event stream.
-	parent := context.WithoutCancel(ctx)
-	if work.idle {
-		parent = ctx
-	}
-	runCtx, cancel := context.WithCancel(parent)
-	var active *activeRun
-	s.fleet.serialize(func() { active, err = r.reserve(sessionID, sess.ComputerID, work, cancel) })
+	active, runCtx, err := r.claim(ctx, sess, work)
 	if err != nil {
-		cancel()
 		return store.Run{}, nil, err
 	}
 	if work.idle {
@@ -315,29 +306,123 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 		}
 	}
 
-	cfg, err := s.configure(ctx, sess, model)
+	built, err := r.assemble(ctx, active, sess, model, work)
 	if err != nil {
 		return store.Run{}, nil, err
+	}
+
+	row, err := r.spawn(ctx, runCtx, active, sess, built, work)
+	if err != nil {
+		return store.Run{}, nil, err
+	}
+	started = true
+	return row, active, nil
+}
+
+// claim reserves a session for a run and makes the context the run lives in.
+// The run is not bound to the request: the client gets its answer as soon as
+// the run starts and follows the rest on the event stream. Only an idle
+// compaction, which is not a client's, ends with the context it was given.
+func (r *runs) claim(ctx context.Context, sess store.Session, work job) (*activeRun, context.Context, error) {
+	parent := context.WithoutCancel(ctx)
+	if work.idle {
+		parent = ctx
+	}
+	runCtx, cancel := context.WithCancel(parent)
+	var active *activeRun
+	var err error
+	r.server.fleet.serialize(func() { active, err = r.reserve(sess.ID, sess.ComputerID, work, cancel) })
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return active, runCtx, nil
+}
+
+// spawn records the run's row and starts its goroutine: the last step of
+// launching, after which the reservation belongs to the run and ends with it.
+// What the user queued while the run was being built is handed to its loop.
+func (r *runs) spawn(ctx, runCtx context.Context, active *activeRun, sess store.Session, built builtRun, work job) (store.Run, error) {
+	s := r.server
+	sessionID := sess.ID
+	cfg, ag, loaded := built.cfg, built.agent, built.loaded
+	row, err := s.deps.Store.StartRun(ctx, sessionID)
+	if err != nil {
+		return store.Run{}, err
+	}
+	// A compaction delivers no messages, so what is queued waits for the
+	// next run that does.
+	if !work.compact {
+		queued := r.takePending(sessionID)
+		for _, message := range queued.steering {
+			ag.Steer(message)
+		}
+		for _, message := range queued.followUps {
+			ag.FollowUp(message)
+		}
+	}
+	if !work.compact && !work.idle {
+		active.checkpoint = built.checkpoint
+	}
+	active.begin(row.ID, ag, cfg.model, built.rank)
+	r.mu.Lock()
+	r.byID[row.ID] = active
+	r.mu.Unlock()
+
+	// The title comes from the conversation as it stood before the run, so
+	// it is read before the loop starts adding to it.
+	if sess.Untitled && !work.compact {
+		if first := firstMessage(loaded.Conversation.Messages(), work.message.Content); first != "" {
+			r.titles.start(sess, first)
+		}
+	}
+	go r.drive(runCtx, active, loaded, work)
+	s.log.Info("run started", "run_id", row.ID, "session_id", sessionID, "model", cfg.model.Name)
+	return row, nil
+}
+
+// builtRun is everything a run needs before its row exists: the
+// configuration it resolved, the agent that will run it, the conversation as
+// it stood, and the project checkpointer if the session has one.
+type builtRun struct {
+	cfg        runConfig
+	agent      *agent.Agent
+	loaded     *agent.Session
+	rank       *inference.Rank
+	checkpoint checkpointer
+}
+
+// assemble builds the agent a claimed session runs: its configuration, its
+// executor, the model endpoint and token counter, and the conversation to
+// continue. It reads and starts nothing that outlives the reservation, so a
+// failure leaves only the reservation to release.
+func (r *runs) assemble(ctx context.Context, active *activeRun, sess store.Session, model string, work job) (builtRun, error) {
+	s := r.server
+	sessionID := sess.ID
+	home := sess.Kind == store.SessionHome
+	cfg, err := s.configure(ctx, sess, model)
+	if err != nil {
+		return builtRun{}, err
 	}
 	var ex executor.Executor
 	var checkpoint checkpointer
 	if s.usesComputer(sess) {
 		if ex, err = s.fleet.runExecutor(ctx, sess.ComputerID); err != nil {
-			return store.Run{}, nil, err
+			return builtRun{}, err
 		}
 		if (sess.Kind == store.SessionSubagent || sess.Kind == store.SessionRoutine) && sess.ProjectID != "" {
 			if ex, err = s.projectWorkdir(ctx, sess.ProjectID, ex); err != nil {
-				return store.Run{}, nil, err
+				return builtRun{}, err
 			}
 			checkpoint = s.projectCheckpointer(sess, ex)
 		}
 	}
 	if len(work.message.Images) > 0 && !cfg.model.ImageInput {
-		return store.Run{}, nil, noImageInput(cfg.model.Name)
+		return builtRun{}, noImageInput(cfg.model.Name)
 	}
 	ep, err := s.endpointFor(ctx, cfg)
 	if err != nil {
-		return store.Run{}, nil, err
+		return builtRun{}, err
 	}
 	cfg = cfg.withProbe(ep.row)
 	// The counter keeps what it learned from run to run; its routes, which
@@ -361,10 +446,10 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 	}
 	loaded, err := sessionStore.Load(ctx, sessionID)
 	if err != nil {
-		return store.Run{}, nil, err
+		return builtRun{}, err
 	}
 	if err := s.ensurePreamble(ctx, sess, loaded, cfg, counted); err != nil {
-		return store.Run{}, nil, err
+		return builtRun{}, err
 	}
 	if home {
 		s.notices.setSnapshotSeq(sessionID, loaded.Memory.ChangeSeq)
@@ -408,46 +493,13 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 		},
 	})
 	if work.idle && !ag.IdleCompactable(ctx, loaded, work.idleFill) {
-		return store.Run{}, nil, agent.ErrNothingToCompact
+		return builtRun{}, agent.ErrNothingToCompact
 	}
 	if work.compact && !ag.Compactable(loaded) {
-		return store.Run{}, nil, conflictf("%v", agent.ErrNothingToCompact)
+		return builtRun{}, conflictf("%v", agent.ErrNothingToCompact)
 	}
+	return builtRun{cfg: cfg, agent: ag, loaded: loaded, rank: rank, checkpoint: checkpoint}, nil
 
-	row, err := s.deps.Store.StartRun(ctx, sessionID)
-	if err != nil {
-		return store.Run{}, nil, err
-	}
-	// A compaction delivers no messages, so what is queued waits for the
-	// next run that does.
-	if !work.compact {
-		queued := r.takePending(sessionID)
-		for _, message := range queued.steering {
-			ag.Steer(message)
-		}
-		for _, message := range queued.followUps {
-			ag.FollowUp(message)
-		}
-	}
-	if !work.compact && !work.idle {
-		active.checkpoint = checkpoint
-	}
-	active.begin(row.ID, ag, cfg.model, rank)
-	r.mu.Lock()
-	r.byID[row.ID] = active
-	r.mu.Unlock()
-
-	started = true
-	// The title comes from the conversation as it stood before the run, so
-	// it is read before the loop starts adding to it.
-	if sess.Untitled && !work.compact {
-		if first := firstMessage(loaded.Conversation.Messages(), work.message.Content); first != "" {
-			r.titles.start(sess, first)
-		}
-	}
-	go r.drive(runCtx, active, loaded, work)
-	s.log.Info("run started", "run_id", row.ID, "session_id", sessionID, "model", cfg.model.Name)
-	return row, active, nil
 }
 
 // reserve claims a session for a run that is about to start. Claiming under
