@@ -683,13 +683,21 @@ func (a *Agent) gate(ctx context.Context, s *Session, runID string, c provider.T
 	switch v.Decision {
 	case sentry.Allow:
 		return tool.Result{}, true
-	default: // deny, and ask until phase 11 parks it
-		reason := v.Reason
-		if reason == "" {
-			reason = "this is not available right now"
-		}
-		return tool.Errorf("Blocked: %s", reason), false
+	case sentry.Ask:
+		// Phase 11 parks the call here and waits for the user's answer. Until
+		// then an ask is a deny, so the call is blocked with the gate's reason.
+		return blockedResult(v.Reason), false
+	default: // sentry.Deny, and any decision this loop does not know
+		return blockedResult(v.Reason), false
 	}
+}
+
+// blockedResult is the tool result of a call the gate did not allow.
+func blockedResult(reason string) tool.Result {
+	if reason == "" {
+		reason = "this is not available right now"
+	}
+	return tool.Errorf("Blocked: %s", reason)
 }
 
 // appendTerminal records a terminal tool result on a context that survives a
