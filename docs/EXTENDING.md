@@ -726,7 +726,7 @@ Rules that keep the surface one surface:
   rather than mapping it in a handler.
 - A handler that needs a computer's files gets an executor with
   `s.executorFor`, which refuses a computer that is not running. A run gets
-  one with `s.runExecutor`, which starts a stopped `home` computer first. The server
+  one with `s.fleet.runExecutor`, which starts a stopped `home` computer first. The server
   reaches a computer no other way.
 - New dependencies belong in `Deps`, as an interface declared in `server` when
   a test has to stand in for them.
@@ -920,6 +920,6 @@ The relay parks the lifecycle service and posts a home notice. Return false
 only for legacy sessions, which keep the `Questions` broker. Do not register
 subagent questions in that broker: only Eika answers them with `subagent_message`.
 
-Home runs use `Options.RefreshMessage` to mark stale question notices just
+Home runs use `Options.Refresh.Message` to mark stale question notices just
 before an unstored message reaches the model. Keep the notice ids when changing
 the context so the existing delivery book can record each notice once.
