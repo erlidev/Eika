@@ -133,7 +133,7 @@ func (s *Server) checkResponses(ctx context.Context, p store.Provider, key strin
 		// user keeps the thinking of; a server of the user's own takes the
 		// reasoning back whatever the setting, and the check should see it do so.
 		PreserveThinking: !providerEndpoint(row, key).Hosted || model.PreserveThinking,
-		Queue:            s.queue(ctx),
+		Queue:            s.inference.queue(ctx),
 		Need:             callNeed(p, priority, "", 0),
 	}
 	if res.Capabilities.Counting == probe.CountChat {

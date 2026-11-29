@@ -121,6 +121,10 @@ func (r *finishRetries) stop() {
 type runs struct {
 	server   *Server
 	finishes *finishRetries
+	// counters keeps each session's token counter across its runs.
+	counters *sessionCounters
+	// titles names untitled sessions after their first message.
+	titles *titles
 	// released, when a test sets it before any run starts, is called once
 	// a finished run has released its session.
 	released func(sessionID string)
@@ -188,6 +192,8 @@ func newRuns(s *Server) *runs {
 		byID:          make(map[string]*activeRun),
 		pending:       make(map[string]queuedMessages),
 		finishes:      newFinishRetries(),
+		counters:      newSessionCounters(),
+		titles:        newTitles(s),
 		lastImportant: time.Now(),
 	}
 }
@@ -337,7 +343,7 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 	cfg = cfg.withProbe(ep.row)
 	// The counter keeps what it learned from run to run; its routes, which
 	// carry the key, are attached until this run ends, whichever way.
-	counted, releaseRoutes := s.counters.forRun(sessionID, ep, cfg.model)
+	counted, releaseRoutes := r.counters.forRun(sessionID, ep, cfg.model)
 	active.releaseCounter = releaseRoutes
 	sessionStore := session.NewStore(s.tree)
 	var runStore agent.Store = sessionStore
@@ -393,7 +399,7 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 		// A run, and the compaction a user asks for, answers a person who is
 		// waiting; a subagent's run is foreground or background.
 		Inference: agent.Inference{
-			Queue:    s.queue(ctx),
+			Queue:    s.inference.queue(ctx),
 			Pool:     ep.row.PoolName(),
 			Endpoint: ep.row.Name,
 			Rank:     rank,
@@ -437,7 +443,7 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 	// it is read before the loop starts adding to it.
 	if sess.Untitled && !work.compact {
 		if first := firstMessage(loaded.Conversation.Messages(), work.message.Content); first != "" {
-			s.titles.start(sess, first)
+			r.titles.start(sess, first)
 		}
 	}
 	go r.drive(runCtx, active, loaded, work)

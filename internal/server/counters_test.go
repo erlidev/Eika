@@ -139,15 +139,15 @@ func TestNothingHeldBetweenRunsContainsTheKey(t *testing.T) {
 // A reservation that never became a run, and a run that finished, both end
 // their use of the counter's routes; a run that has no counter yet is safe.
 func TestEveryWayOutOfARunEndsItsUseOfTheCounterRoutes(t *testing.T) {
-	s := &Server{counters: newSessionCounters()}
+	s := &Server{}
 	s.idle = newIdleComputers(s)
 	s.runs = newRuns(s)
 	ep := endpointOn(t, "http://127.0.0.1:1/v1", secretKey, probe.CountChat)
 
 	attach := func() (*activeRun, interface{ Attached() bool }) {
-		_, release := s.counters.forRun("s1", ep, store.Model{Model: "m"})
+		_, release := s.runs.counters.forRun("s1", ep, store.Model{Model: "m"})
 		active := &activeRun{sessionID: "s1", cancel: func() {}, done: make(chan struct{}), ready: make(chan struct{}), releaseCounter: release}
-		return active, s.counters.byID["s1"].routes
+		return active, s.runs.counters.byID["s1"].routes
 	}
 
 	active, routes := attach()

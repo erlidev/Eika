@@ -102,7 +102,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.syncInference(r.Context())
+	s.inference.sync(r.Context())
 	s.log.Info("provider created", "provider_id", created.ID, "name", created.Name, "kind", created.Kind)
 	writeJSON(w, s.log, http.StatusCreated, s.asProvider(created))
 }
@@ -163,7 +163,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.syncInference(r.Context())
+	s.inference.sync(r.Context())
 	s.log.Info("provider updated", "provider_id", updated.ID, "key_changed", req.APIKey != nil, "key_cleared", keyCleared,
 		"overridden", updated.Overridden)
 	writeJSON(w, s.log, http.StatusOK, s.asProvider(updated))
@@ -177,7 +177,7 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.syncInference(r.Context())
+	s.inference.sync(r.Context())
 	s.log.Info("provider deleted", "provider_id", id)
 	w.WriteHeader(http.StatusNoContent)
 }

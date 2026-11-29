@@ -81,7 +81,7 @@ func (s *Server) counterFor(ctx context.Context, sessionID string, m store.Model
 	if known {
 		ep, err := s.endpointOf(ctx, m)
 		if err == nil {
-			return s.counters.forRun(sessionID, ep, m)
+			return s.runs.counters.forRun(sessionID, ep, m)
 		}
 		s.log.Warn("count a preview with an estimate: endpoint unavailable", "session_id", sessionID, "model", m.Name, "error", err)
 	}

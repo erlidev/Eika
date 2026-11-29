@@ -18,7 +18,6 @@ import (
 	"github.com/erlidev/eika/internal/event"
 	"github.com/erlidev/eika/internal/executor"
 	"github.com/erlidev/eika/internal/executor/sandbox"
-	"github.com/erlidev/eika/internal/inference"
 	"github.com/erlidev/eika/internal/mcp"
 	"github.com/erlidev/eika/internal/memory"
 	"github.com/erlidev/eika/internal/provider"
@@ -134,19 +133,10 @@ type Server struct {
 	// notices delivers subagent reports to the home session.
 	notices       *notices
 	notifications *notifications
-	// counters keeps each session's token counter across its runs.
-	counters *sessionCounters
-	// titles names untitled sessions after their first message.
-	titles *titles
 	// idle stops the running computers no run has used for a while.
 	idle *idleComputers
 	// inference is the queue every model call of the server waits in.
-	inference *inference.Queue
-
-	// inferenceMu serialises describing the queue from the store, and
-	// inferenceSynced records that it has been described once.
-	inferenceMu     sync.Mutex
-	inferenceSynced bool
+	inference *inferencePools
 
 	// homeMu makes EnsureHome take turns. startMu serializes computer use
 	// reservations, idle stops and starts for runs.
@@ -168,9 +158,8 @@ type Server struct {
 	// encoded shares each streamed event's encoding among the connections.
 	encoded encodedEvents
 
-	// loginMu makes sign-in attempts take turns, which bounds how fast a
-	// password can be guessed without locking its owner out.
-	loginMu sync.Mutex
+	// passwords makes sign-in attempts take turns.
+	passwords passwordWork
 
 	// proxyTokens caches each computer's egress proxy token, read from its
 	// container the first time the proxy is asked about it.
@@ -224,8 +213,7 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 		s.ensureCanary(context.Background())
 		s.gate = sentry.New(o)
 	}
-	s.inference = inference.New(log)
-	s.counters = newSessionCounters()
+	s.inference = newInferencePools(deps.Store, log, s.queuePolicy)
 	s.runs = newRuns(s)
 	s.notices = newNotices(s)
 	s.notifications = newNotifications(s)
@@ -239,7 +227,6 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 			Events: deps.Bus, Log: log,
 		})
 	}
-	s.titles = newTitles(s)
 	s.idle = newIdleComputers(s)
 	s.routes()
 	return s
@@ -273,7 +260,7 @@ func (s *Server) Run(ctx context.Context) error {
 			return fmt.Errorf("recover routine notices: %w", err)
 		}
 		// The queue knows its pools before the first run asks for a lease.
-		s.syncInference(ctx)
+		s.inference.sync(ctx)
 		watchCtx, cancel := context.WithCancel(ctx)
 		var wg sync.WaitGroup
 		wg.Go(func() { s.watchIdleCompaction(watchCtx) })
@@ -310,7 +297,7 @@ func (s *Server) Close() {
 	}
 	s.runs.stopAll()
 	s.notifications.close()
-	s.titles.stop()
+	s.runs.titles.stop()
 }
 
 // Reconcile repairs interrupted sessions and recorded computer states.

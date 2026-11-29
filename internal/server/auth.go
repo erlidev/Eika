@@ -138,9 +138,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, conflictf("the harness is already set up; sign in instead"))
 		return
 	}
-	s.loginMu.Lock()
-	hash, err := hashPassword(req.Password)
-	s.loginMu.Unlock()
+	hash, err := s.passwords.hash(req.Password)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -174,9 +172,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.loginMu.Lock()
-	ok := len(req.Password) <= maxPasswordLength && checkPassword(stored, req.Password)
-	s.loginMu.Unlock()
+	ok := len(req.Password) <= maxPasswordLength && s.passwords.check(stored, req.Password)
 	if !ok {
 		s.log.Warn("sign-in refused")
 		writeJSON(w, s.log, http.StatusUnauthorized, errorBody{Error: errorDetail{
@@ -212,9 +208,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	s.loginMu.Lock()
-	ok := len(req.CurrentPassword) <= maxPasswordLength && checkPassword(stored, req.CurrentPassword)
-	s.loginMu.Unlock()
+	ok := len(req.CurrentPassword) <= maxPasswordLength && s.passwords.check(stored, req.CurrentPassword)
 	if !ok {
 		s.fail(w, r, invalidf("the current password is wrong"))
 		return

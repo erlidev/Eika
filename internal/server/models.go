@@ -250,7 +250,7 @@ func (s *Server) handleTestModel(w http.ResponseWriter, r *http.Request) {
 		reply, stop string
 		started     time.Time
 	)
-	err = s.queue(r.Context()).Do(r.Context(), callNeed(p, inference.Interactive, "", testPromptTokens+testMaxTokens),
+	err = s.inference.queue(r.Context()).Do(r.Context(), callNeed(p, inference.Interactive, "", testPromptTokens+testMaxTokens),
 		func(ctx context.Context, _ *inference.Lease) error {
 			ctx, cancel := context.WithTimeout(ctx, testTimeout)
 			defer cancel()

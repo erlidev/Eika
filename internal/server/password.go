@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Password hashing parameters: PBKDF2 with HMAC-SHA256 at the iteration count
@@ -28,6 +29,25 @@ const (
 
 // sessionTokenBytes is the randomness of a sign-in session token.
 const sessionTokenBytes = 32
+
+// passwordWork takes the work of hashing and checking passwords one at a time:
+// with the hash's cost that bounds how fast anyone can guess a password,
+// without a lockout that would also keep the owner out.
+type passwordWork struct{ mu sync.Mutex }
+
+// hash derives the stored form of a password.
+func (w *passwordWork) hash(password string) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return hashPassword(password)
+}
+
+// check reports whether password is the one a stored hash was made from.
+func (w *passwordWork) check(stored, password string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return checkPassword(stored, password)
+}
 
 // hashPassword derives the stored form of a password under a fresh salt:
 // scheme, iterations, salt, and key, separated by dollar signs.

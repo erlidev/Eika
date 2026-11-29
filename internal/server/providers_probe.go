@@ -62,7 +62,7 @@ func (s *Server) recordProbe(ctx context.Context, id string, res probe.Result, a
 	if err == nil {
 		// A probe can change the slots, the cache and the window the queue
 		// admits calls against.
-		s.syncInference(ctx)
+		s.inference.sync(ctx)
 	}
 	return stored, err
 }

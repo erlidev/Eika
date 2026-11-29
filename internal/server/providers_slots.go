@@ -116,7 +116,7 @@ func (s *Server) checkSlotAffinity(ctx context.Context, row store.Provider, key 
 	defer cancel()
 	out := probe.CheckSlotAffinity(checkCtx, probe.SlotCheck{
 		Provider: client, Model: model.Model, Build: res.Capabilities.Build,
-		Queue: s.queue(ctx),
+		Queue: s.inference.queue(ctx),
 		Need:  callNeed(row, priority, "", 0),
 	})
 	out.Reason = scrub(out.Reason, key)

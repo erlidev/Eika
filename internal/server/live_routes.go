@@ -48,7 +48,7 @@ func (s *Server) liveRoutes(api *http.ServeMux) {
 		writeJSON(w, s.log, http.StatusAccepted, run)
 	})
 	api.HandleFunc("GET /api/_live/inference", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, s.log, http.StatusOK, s.queue(r.Context()).Snapshot())
+		writeJSON(w, s.log, http.StatusOK, s.inference.queue(r.Context()).Snapshot())
 	})
 }
 

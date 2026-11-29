@@ -188,7 +188,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("settings written", "keys", len(req))
 	if touchesInference(req) {
-		s.syncInference(r.Context())
+		s.inference.sync(r.Context())
 	}
 	// The sandbox settings are the home computer's limits and egress. The
 	// table is written first, so a container that refuses the change leaves

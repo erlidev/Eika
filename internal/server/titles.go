@@ -118,7 +118,7 @@ func (t *titles) ask(sess store.Session, row store.Provider, model utility.Model
 	need := callNeed(row, inference.Maintenance, string(classFast), utility.TitleTokens(model, message))
 	need.SessionID = sess.ID
 	var title string
-	err := t.server.queue(t.ctx).Do(t.ctx, need, func(ctx context.Context, _ *inference.Lease) error {
+	err := t.server.inference.queue(t.ctx).Do(t.ctx, need, func(ctx context.Context, _ *inference.Lease) error {
 		ctx, cancel := context.WithTimeout(ctx, titleTimeout)
 		defer cancel()
 		var err error

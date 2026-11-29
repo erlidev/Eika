@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/erlidev/eika/internal/inference"
@@ -78,50 +80,69 @@ func poolEndpoint(p store.Provider) inference.Endpoint {
 	}
 }
 
-// syncInference makes the queue match the providers and settings as they are
+// inferencePools is the queue every model call of the server waits in, and
+// what keeps it described by the providers and settings in the store.
+type inferencePools struct {
+	st     *store.Store
+	log    *slog.Logger
+	policy func(context.Context) inference.Policy
+	q      *inference.Queue
+
+	// mu serialises describing the queue from the store, and synced records
+	// that it has been described once.
+	mu     sync.Mutex
+	synced bool
+}
+
+// newInferencePools returns the queue of a server over a store, whose
+// providers describe its pools and whose settings give policy its numbers.
+func newInferencePools(st *store.Store, log *slog.Logger, policy func(context.Context) inference.Policy) *inferencePools {
+	return &inferencePools{st: st, log: log, policy: policy, q: inference.New(log)}
+}
+
+// sync makes the queue match the providers and settings as they are
 // now. A change to a provider's pool, slots or cache, or to a setting of the
 // queue, calls it, so it takes effect without a restart: leases already held
 // run on, and what waits is admitted by the new limits.
-func (s *Server) syncInference(ctx context.Context) {
-	s.inferenceMu.Lock()
-	defer s.inferenceMu.Unlock()
-	s.syncInferenceLocked(ctx)
+func (p *inferencePools) sync(ctx context.Context) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.syncLocked(ctx)
 }
 
-// syncInferenceLocked is syncInference with the lock held. It reports
-// whether the queue now matches the store; a failure is logged and leaves the
-// queue as it was.
-func (s *Server) syncInferenceLocked(ctx context.Context) bool {
-	if s.deps.Store == nil {
+// syncLocked is sync with the lock held. It reports whether the queue now
+// matches the store; a failure is logged and leaves the queue as it was.
+func (p *inferencePools) syncLocked(ctx context.Context) bool {
+	if p.st == nil {
 		return false
 	}
-	rows, err := s.deps.Store.Providers(ctx)
+	rows, err := p.st.Providers(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.log.Error("list providers for the inference queue", "error", err)
+			p.log.Error("list providers for the inference queue", "error", err)
 		}
 		return false
 	}
 	endpoints := make([]inference.Endpoint, 0, len(rows))
-	for _, p := range rows {
-		endpoints = append(endpoints, poolEndpoint(p))
+	for _, row := range rows {
+		endpoints = append(endpoints, poolEndpoint(row))
 	}
-	s.inference.SetPools(inference.Pools(endpoints))
-	s.inference.SetPolicy(s.queuePolicy(ctx))
-	s.inferenceSynced = true
+	p.q.SetPools(inference.Pools(endpoints))
+	p.q.SetPolicy(p.policy(ctx))
+	p.synced = true
 	return true
 }
 
 // queue returns the inference queue every model call of the server waits in.
 // The first call describes it from the store, since a server that is started
 // is not told of the providers until something changes them.
-func (s *Server) queue(ctx context.Context) *inference.Queue {
-	s.inferenceMu.Lock()
-	defer s.inferenceMu.Unlock()
-	if !s.inferenceSynced {
-		s.syncInferenceLocked(ctx)
+func (p *inferencePools) queue(ctx context.Context) *inference.Queue {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.synced {
+		p.syncLocked(ctx)
 	}
-	return s.inference
+	return p.q
 }
 
 // callNeed describes a model call on provider p to the queue. tokens is the
@@ -133,7 +154,7 @@ func callNeed(p store.Provider, priority inference.Priority, class string, token
 // handleInference reports the inference queue: what holds each pool and what
 // waits behind it.
 func (s *Server) handleInference(w http.ResponseWriter, r *http.Request) {
-	q := s.queue(r.Context())
+	q := s.inference.queue(r.Context())
 	policy := q.Policy()
 	out := inferenceResponse{
 		Policy: inferencePolicyBody{
