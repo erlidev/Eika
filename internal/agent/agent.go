@@ -580,7 +580,7 @@ func (a *Agent) ingest(ctx context.Context, s *Session, runID string, c provider
 		if errors.Is(err, sentry.ErrScreenRequired) {
 			*r = tool.Errorf("Blocked: screening is required but the guard is unavailable. Try again when the guard is back.")
 		} else {
-			*r = tool.Errorf("Blocked: this is not available right now")
+			*r = blockedResult("")
 		}
 		return nil
 	}
@@ -676,7 +676,7 @@ func (a *Agent) gate(ctx context.Context, s *Session, runID string, c provider.T
 		a.opts.Logger.Error("gate could not answer",
 			"session_id", s.ID, "run_id", runID, "call_id", c.ID, "tool", c.Name, "error", err)
 		if tool.SideEffecting(t) {
-			return tool.Errorf("Blocked: this is not available right now"), false
+			return blockedResult(""), false
 		}
 		return tool.Result{}, true
 	}
