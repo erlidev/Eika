@@ -97,6 +97,7 @@ internal/event     event bus         internal/eikad     sandbox daemon wire
 internal/imaging   image input       sandbox/           sandbox image
 internal/skill     skill parser, zip reader
 internal/inference model-call queue  (standard library only)
+internal/wait      human waits: one broker (standard library only)
 compose.yaml       the whole stack   deploy/            entrypoint, searxng
 docs/              documentation     evals/             live tests, model bench
 ```

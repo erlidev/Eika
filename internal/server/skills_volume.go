@@ -41,55 +41,75 @@ func (s *Server) recoverSkills(ctx context.Context) error {
 }
 
 // skillsFiles runs each volume operation through a fresh view of the
-// installer computer, starting it if it stopped.
+// installer computer, which each operation holds a lease on, starting it if
+// the idle sweep stopped it.
 type skillsFiles struct{ host *skillsHost }
 
-func (f skillsFiles) vol(ctx context.Context) (*volume.Volume, error) { return f.host.volume(ctx) }
+// vol returns the volume's operations and the release that ends the lease on
+// the installer.
+func (f skillsFiles) vol(ctx context.Context) (*volume.Volume, func(), error) {
+	release, err := f.host.lease(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	v, err := f.host.running(ctx)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return v, release, nil
+}
 
 func (f skillsFiles) Stage(ctx context.Context, name string, files []skill.File) error {
-	v, err := f.vol(ctx)
+	v, release, err := f.vol(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	return v.Stage(ctx, name, files)
 }
 
 func (f skillsFiles) HashStaged(ctx context.Context, name string) (string, error) {
-	v, err := f.vol(ctx)
+	v, release, err := f.vol(ctx)
 	if err != nil {
 		return "", err
 	}
+	defer release()
 	return v.HashStaged(ctx, name)
 }
 
 func (f skillsFiles) Replace(ctx context.Context, name string) error {
-	v, err := f.vol(ctx)
+	v, release, err := f.vol(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	return v.Replace(ctx, name)
 }
 
 func (f skillsFiles) Remove(ctx context.Context, name string) error {
-	v, err := f.vol(ctx)
+	v, release, err := f.vol(ctx)
 	if err != nil {
 		return err
 	}
+	defer release()
 	return v.Remove(ctx, name)
 }
 
 func (f skillsFiles) Hash(ctx context.Context, name string) (string, error) {
-	v, err := f.vol(ctx)
+	v, release, err := f.vol(ctx)
 	if err != nil {
 		return "", err
 	}
+	defer release()
 	return v.Hash(ctx, name)
 }
 
 func (f skillsFiles) List(ctx context.Context) ([]string, error) {
-	v, err := f.vol(ctx)
+	v, release, err := f.vol(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	return v.List(ctx)
 }

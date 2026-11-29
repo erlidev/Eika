@@ -402,10 +402,10 @@ func (s *Server) handlePurgeMemory(w http.ResponseWriter, r *http.Request) {
 	}, nil)
 }
 
-// handleEditMemory applies a user's edit. The edit is screened like an
-// agent's write: a credential is refused, a flagged edit leaves the memory
-// pending for the user to accept in the Inbox, and only a clean edit of an
-// active memory keeps it active.
+// handleEditMemory applies a user's edit. The edit is the user's own text, so
+// it is trusted like an Inbox accept: a credential is refused, and a screen
+// hit never changes the memory's state. An active memory stays active and a
+// pending one stays pending.
 func (s *Server) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 	name, err := memoryName(r)
 	if err != nil {
@@ -466,62 +466,36 @@ func (s *Server) handleEditMemory(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, invalidf("%v", err))
 		return
 	}
-	textChanged := edit.Description != cur.Description || edit.Body != cur.Body
-	if textChanged {
-		if err := s.screenUserEdit(r.Context(), name, &edit, cur); err != nil {
+	detail := map[string]any{}
+	if edit.Description != cur.Description || edit.Body != cur.Body {
+		// The text is the user's own: a credential is refused and a required
+		// screen that is down is a 503, but a hit never makes it pending. What
+		// the screen found is kept only on a memory that is still pending, and
+		// recorded in the audit row for information.
+		v, err := s.checkUserMemory(r.Context(), sentry.MemoryCandidate{Name: name, Description: edit.Description, Body: edit.Body})
+		if err != nil {
 			s.fail(w, r, err)
 			return
+		}
+		edit.Screen = v.Screen()
+		if len(v.Spans) > 0 {
+			detail["screen_spans"], detail["screen_score"] = len(v.Spans), v.MaxScore
+		}
+		if v.Unscanned {
+			detail["unscanned"] = true
 		}
 	}
 	if _, err := mw.Edit(r.Context(), edit); err != nil {
 		s.fail(w, r, memoryError(err))
 		return
 	}
-	s.auditMemory(r.Context(), name, "edit", map[string]any{"state": edit.State})
+	s.auditMemory(r.Context(), name, "edit", detail)
 	rec, err := mw.Get(r.Context(), name)
 	if err != nil {
 		s.fail(w, r, memoryError(err))
 		return
 	}
 	writeJSON(w, s.log, http.StatusOK, memoryDetail(rec))
-}
-
-// screenUserEdit runs Sentry's memory check on an edit's text and sets the
-// edit's state and screen from the verdict. A credential is refused with its
-// reason; a check that cannot run writes nothing.
-func (s *Server) screenUserEdit(ctx context.Context, name string, edit *memory.Edit, cur memory.Record) error {
-	checker, ok := s.gate.(sentry.MemoryChecker)
-	if !ok {
-		return errMemoryBusy("memory cannot be saved right now")
-	}
-	v, err := checker.CheckMemory(ctx, sentry.MemoryCandidate{Name: name, Description: edit.Description, Body: edit.Body})
-	if err != nil {
-		return errMemoryBusy("memory cannot be saved right now")
-	}
-	switch v.Decision {
-	case sentry.MemoryActive:
-		if cur.State == "pending" {
-			edit.Screen = &memory.ScreenResult{Spans: []memory.ScreenSpan{}}
-		}
-	case sentry.MemoryPending:
-		res := &memory.ScreenResult{MaxScore: v.MaxScore, Unscanned: v.Unscanned, Spans: []memory.ScreenSpan{}}
-		for _, sp := range v.Spans {
-			res.Spans = append(res.Spans, memory.ScreenSpan(sp))
-		}
-		edit.Screen = res
-		if cur.State == "active" {
-			edit.State = "pending"
-		}
-	case sentry.MemoryDeny:
-		reason := v.Reason
-		if reason == "" {
-			reason = "this memory cannot be saved"
-		}
-		return invalidf("%s", reason)
-	default: // reject, and anything unknown
-		return errMemoryBusy("memory cannot be saved right now: screening is required and unavailable")
-	}
-	return nil
 }
 
 // decodeOptionalJSON is decodeJSON for a body that may be empty.

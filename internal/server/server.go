@@ -137,6 +137,8 @@ type Server struct {
 	// recovered.
 	memory *memoryHost
 	skills *skillsHost
+	// rescreen gives pending memories a second look when the guard returns.
+	rescreen *memoryRescreen
 	// inference is the queue every model call of the server waits in.
 	inference *inferencePools
 
@@ -185,6 +187,9 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 				}
 				s.notifications.send(message)
 			}
+			if up {
+				s.rescreen.trigger() // the gate calls this under its lock: trigger only starts a goroutine
+			}
 		}
 		o.Canary = s.canary.get
 		o.Halter = func(ctx context.Context, reason string) error {
@@ -214,6 +219,7 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 			Events: deps.Bus, Log: log,
 		})
 	}
+	s.rescreen = newMemoryRescreen(s.rescreenPendingMemories)
 	s.routes()
 	return s
 }
@@ -284,6 +290,7 @@ func (s *Server) Close() {
 	s.runs.stopAll()
 	s.notifications.close()
 	s.runs.titles.stop()
+	s.rescreen.close()
 }
 
 // Reconcile repairs interrupted sessions and recorded computer states.

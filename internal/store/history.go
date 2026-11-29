@@ -163,6 +163,41 @@ func (s *Store) HistoryTurn(ctx context.Context, entryID string, limit int) ([]E
 	return s.queryEntries(ctx, "read history turn", q, entryID, limit)
 }
 
+// ToolCallNames returns the tool each of callIDs named, read from the
+// assistant entries of one session. A call it does not find is left out, and
+// so is an id that two calls used for different tools: the answer is only
+// what no later text could have chosen.
+func (s *Store) ToolCallNames(ctx context.Context, sessionID string, callIDs []string) (map[string]string, error) {
+	const q = `SELECT call->>'id', coalesce(call->>'name', '')
+ FROM session_entries e, json_array_elements(CASE WHEN json_typeof(e.payload->'tool_calls') = 'array'
+     THEN e.payload->'tool_calls' ELSE '[]'::json END) AS call
+ WHERE e.session_id = $1 AND e.kind = 'assistant' AND call->>'id' = ANY($2)`
+	rows, err := s.pool.Query(ctx, q, sessionID, callIDs)
+	if err != nil {
+		return nil, wrap("read tool call names", err)
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	conflict := map[string]bool{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, wrap("read tool call names", err)
+		}
+		if prev, ok := names[id]; ok && prev != name {
+			conflict[id] = true
+		}
+		names[id] = name
+	}
+	if err := rows.Err(); err != nil {
+		return nil, wrap("read tool call names", err)
+	}
+	for id := range conflict {
+		delete(names, id)
+	}
+	return names, nil
+}
+
 // EntryBySequence finds an entry by its session-local sequence number.
 func (s *Store) EntryBySequence(ctx context.Context, sessionID string, seq int64) (Entry, error) {
 	e, err := scanEntry(s.pool.QueryRow(ctx, `SELECT `+entryColumns+` FROM session_entries WHERE session_id = $1 AND seq = $2`, sessionID, seq))

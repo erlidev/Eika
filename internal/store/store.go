@@ -25,7 +25,8 @@ const schema = "core"
 // Store is the harness's database. One Store owns one connection pool and is
 // safe for concurrent use.
 type Store struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	settings settingsCache
 }
 
 // Open connects to the PostgreSQL database at url, verifies the connection,

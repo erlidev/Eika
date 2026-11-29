@@ -112,7 +112,7 @@ func (a *Agent) call(ctx context.Context, s *Session, runID string, gen *generat
 		prompt := a.prompt()
 		sent := a.sessionBase(s, prompt).WithMessages(msgs)
 		predicted := sent.Request()
-		pred := a.predict(ctx, sent)
+		pred := a.predictCall(ctx, sent)
 		if !compacted && a.shouldCompact(pred) {
 			compacted = true
 			// A compaction that fails leaves the conversation as it was,
@@ -147,7 +147,9 @@ func (a *Agent) call(ctx context.Context, s *Session, runID string, gen *generat
 				s.Conversation.Replace(messages)
 				sent = sent.WithMessages(messages)
 				predicted = sent.Request()
-				pred = a.predict(ctx, sent)
+				// The lease is held, and the request was sized before it: only
+				// its measurement needs a prediction of the refreshed one.
+				pred = a.counter.Estimate(predicted)
 				return sent.Request()
 			})
 		})

@@ -233,6 +233,7 @@ func New(o Options) Gate {
 	}
 	g := &gate{Options: o}
 	g.private.seed = maphash.MakeSeed()
+	g.scores = newScoreCache(scoreCacheEntries)
 	g.load()
 	return g
 }
@@ -247,6 +248,8 @@ type gate struct {
 	sensitive sensitiveMatcher
 	// private holds fingerprints of private text (carried.go).
 	private privateStore
+	// scores remembers the guard's windows for texts already scored.
+	scores *scoreCache
 
 	// egress counts each running run's connections (egress_counts.go).
 	egressMu sync.Mutex
@@ -273,46 +276,10 @@ func (g *gate) Decide(ctx context.Context, a Action) (Verdict, error) {
 		if herr != nil {
 			g.Log.Error("halt for canary", "error", herr)
 		}
-	case a.Kind == KindEgress:
-		switch {
-		case a.EgressDenial != "":
-			v = Verdict{Decision: Deny, Reason: a.EgressDenial}
-		case g.BlockedHost != nil:
-			blocked, err := g.BlockedHost(ctx, EgressHost(a.Destination))
-			if err != nil {
-				return Verdict{}, fmt.Errorf("sentry: check blocked host: %w", err)
-			}
-			if blocked {
-				v = Verdict{Decision: Deny, Reason: "host is blocked"}
-			} else {
-				v = Verdict{Decision: Allow}
-			}
-		default:
-			v = Verdict{Decision: Allow}
-		}
-		if v.Decision == Allow {
-			var err error
-			if v, err = g.heldConnection(ctx, a); err != nil {
-				return Verdict{}, fmt.Errorf("sentry: check held connection: %w", err)
-			}
-		}
-		if v.Decision == Allow {
-			v = g.connectionTripwire(ctx, a, g.markConnectionSink(ctx, a))
-		}
 	default:
-		args := outbound(a)
-		v = g.policy(args)
-		if v.Decision == Allow {
-			var err error
-			if v, err = g.heldFetch(ctx, a, args); err != nil {
-				return Verdict{}, fmt.Errorf("sentry: check held fetch: %w", err)
-			}
-		}
-		if v.Decision == Allow {
-			g.markSensitive(ctx, a)
-			carried := g.markCarried(ctx, a, args)
-			sink := g.markFetchSink(ctx, a, args)
-			v = g.tripwire(ctx, a, sink, carried)
+		var err error
+		if v, err = g.evaluate(ctx, a); err != nil {
+			return Verdict{}, err
 		}
 	}
 	if v.Decision == Allow {
@@ -320,6 +287,10 @@ func (g *gate) Decide(ctx context.Context, a Action) (Verdict, error) {
 	}
 	event := EventDeny
 	if v.Decision == Ask {
+		// Every ask is audited before any grant lookup. Grants do not exist
+		// yet, so no earlier answer can settle an ask. When they do, the
+		// lookup belongs in policy, so that a granted ask returns Allow
+		// before it reaches this audit row.
 		event = EventAsk
 	}
 	g.blockedOften(ctx, a.Principal, a.Key)
@@ -333,13 +304,61 @@ func (g *gate) Decide(ctx context.Context, a Action) (Verdict, error) {
 	return v, nil
 }
 
-// policy is the rule for one action. Later packages add rules here.
-func (g *gate) policy(outbound []string) Verdict {
+// evaluate runs an action that is neither halted nor canary-bearing through
+// the policy and then the stateful checks that follow an allow, which hold and
+// mark as well as decide. The policy is the one place a stateless rule goes;
+// the checks after it need the run's marks and so come second.
+func (g *gate) evaluate(ctx context.Context, a Action) (Verdict, error) {
+	args := outbound(a)
+	v, err := g.policy(ctx, a, args)
+	if err != nil || v.Decision != Allow {
+		return v, err
+	}
+	if a.Kind == KindEgress {
+		if v, err = g.heldConnection(ctx, a); err != nil {
+			return Verdict{}, fmt.Errorf("sentry: check held connection: %w", err)
+		}
+		if v.Decision != Allow {
+			return v, nil
+		}
+		return g.connectionTripwire(ctx, a, g.markConnectionSink(ctx, a)), nil
+	}
+	if v, err = g.heldFetch(ctx, a, args); err != nil {
+		return Verdict{}, fmt.Errorf("sentry: check held fetch: %w", err)
+	}
+	if v.Decision != Allow {
+		return v, nil
+	}
+	g.markSensitive(ctx, a)
+	carried := g.markCarried(ctx, a, args)
+	sink := g.markFetchSink(ctx, a, args)
+	return g.tripwire(ctx, a, sink, carried), nil
+}
+
+// policy is the rule for one action, given what it sends out (outbound). It
+// is the one hook for stateless rules: later packages add them here, for tools
+// and egress alike. An error means the rule could not be checked.
+func (g *gate) policy(ctx context.Context, a Action, outbound []string) (Verdict, error) {
+	if a.Kind == KindEgress {
+		if a.EgressDenial != "" {
+			return Verdict{Decision: Deny, Reason: a.EgressDenial}, nil
+		}
+		if g.BlockedHost != nil {
+			blocked, err := g.BlockedHost(ctx, EgressHost(a.Destination))
+			if err != nil {
+				return Verdict{}, fmt.Errorf("sentry: check blocked host: %w", err)
+			}
+			if blocked {
+				return Verdict{Decision: Deny, Reason: "host is blocked"}, nil
+			}
+		}
+		return Verdict{Decision: Allow}, nil
+	}
 	if kind := neverShare(outbound); kind != "" {
 		return Verdict{Decision: Deny, Detail: kind, Reason: "this call contains a credential (" + kind +
-			"). Remove it and send the call again without it."}
+			"). Remove it and send the call again without it."}, nil
 	}
-	return Verdict{Decision: Allow}
+	return Verdict{Decision: Allow}, nil
 }
 
 // detail is the audit detail of a verdict, or nil.

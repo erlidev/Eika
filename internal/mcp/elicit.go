@@ -8,11 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/erlidev/eika/internal/event"
+	"github.com/erlidev/eika/internal/wait"
 )
 
 // ErrNoElicitation reports that nothing waits for an answer to the given
@@ -23,13 +22,12 @@ var ErrNoElicitation = errors.New("elicitation not found")
 var ErrBadElicitationAnswer = errors.New("invalid elicitation answer")
 
 // Elicitations holds what MCP servers are asking the user during tool
-// calls. A call registers one and waits; the server answers it from an HTTP
-// request. One broker is shared by every run, as the ask_user questions are.
+// calls, as one wait.Broker. A call registers one and waits; the user answers
+// it from an HTTP request. One broker is shared by every run, as the ask_user
+// questions are.
 type Elicitations struct {
-	emit event.Emitter
-
-	mu      sync.Mutex
-	pending map[string]*pendingElicitation
+	emit  event.Emitter
+	waits wait.Broker[Elicitation, ElicitResult]
 }
 
 // NewElicitations returns an empty broker that announces what it is asked on
@@ -38,7 +36,7 @@ func NewElicitations(emit event.Emitter) *Elicitations {
 	if emit == nil {
 		emit = event.Discard
 	}
-	return &Elicitations{emit: emit, pending: map[string]*pendingElicitation{}}
+	return &Elicitations{emit: emit}
 }
 
 // Elicitation is one unanswered request for input, as the API reports it.
@@ -54,11 +52,6 @@ type Elicitation struct {
 	RequestedSchema json.RawMessage `json:"requested_schema,omitempty"`
 	URL             string          `json:"url,omitempty"`
 	AskedAt         time.Time       `json:"asked_at"`
-}
-
-type pendingElicitation struct {
-	Elicitation
-	answer chan ElicitResult
 }
 
 // ask registers a request for input, announces it, and waits for the
@@ -85,15 +78,16 @@ func (e *Elicitations) ask(ctx context.Context, asked Elicitation, req ElicitReq
 	}
 	asked.ID = newElicitationID()
 	asked.AskedAt = time.Now().UTC()
-	p := &pendingElicitation{Elicitation: asked, answer: make(chan ElicitResult, 1)}
-	e.mu.Lock()
-	e.pending[asked.ID] = p
-	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		delete(e.pending, asked.ID)
-		e.mu.Unlock()
-	}()
+	pending, err := e.waits.Register(ctx, asked.ID, asked, func(res ElicitResult) error {
+		if err := asked.accepts(res); err != nil {
+			return fmt.Errorf("answer elicitation %s: %w: %w", asked.ID, ErrBadElicitationAnswer, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return ElicitResult{}, err
+	}
+	defer pending.Close()
 
 	if ev, err := event.New(event.TypeMCPElicitation, event.SessionTopic(asked.SessionID), event.MCPElicitation{
 		ElicitationID:   asked.ID,
@@ -108,45 +102,24 @@ func (e *Elicitations) ask(ctx context.Context, asked Elicitation, req ElicitReq
 	}); err == nil {
 		e.emit.Emit(ctx, ev)
 	}
-	select {
-	case a := <-p.answer:
-		return a, nil
-	case <-ctx.Done():
-		return ElicitResult{}, ctx.Err()
-	}
+	return pending.Wait()
 }
 
 // Answer delivers the user's answer to a waiting elicitation.
 func (e *Elicitations) Answer(id string, res ElicitResult) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	p, ok := e.pending[id]
-	if !ok {
+	err := e.waits.Answer(id, res)
+	if errors.Is(err, wait.ErrNotWaiting) {
 		return fmt.Errorf("answer elicitation %s: %w", id, ErrNoElicitation)
 	}
-	if err := p.accepts(res); err != nil {
-		return fmt.Errorf("answer elicitation %s: %w: %w", id, ErrBadElicitationAnswer, err)
-	}
-	delete(e.pending, id)
-	p.answer <- res
-	return nil
+	return err
 }
 
 // Pending returns the elicitations waiting for an answer, oldest first.
-func (e *Elicitations) Pending() []Elicitation {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := make([]Elicitation, 0, len(e.pending))
-	for _, p := range e.pending {
-		out = append(out, p.Elicitation)
-	}
-	slices.SortFunc(out, func(a, b Elicitation) int { return a.AskedAt.Compare(b.AskedAt) })
-	return out
-}
+func (e *Elicitations) Pending() []Elicitation { return e.waits.Pending() }
 
 // accepts checks an answer against what was asked: an action, and for an
 // accepted form, content the schema allows.
-func (p *pendingElicitation) accepts(res ElicitResult) error {
+func (p Elicitation) accepts(res ElicitResult) error {
 	switch res.Action {
 	case ElicitDecline, ElicitCancel:
 		if len(res.Content) > 0 && string(res.Content) != "null" {

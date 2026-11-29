@@ -51,6 +51,22 @@ func (i *idleComputers) used(computerID string, at time.Time) {
 	}
 }
 
+// lastUse returns when a computer was last seen in use, and false when it has
+// not been seen.
+func (i *idleComputers) lastUse(computerID string) (time.Time, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	at, seen := i.lastUsed[computerID]
+	return at, seen && !at.IsZero()
+}
+
+// forget drops what is known of a computer's use.
+func (i *idleComputers) forget(computerID string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	delete(i.lastUsed, computerID)
+}
+
 // watch sweeps once a minute until ctx is cancelled.
 func (i *idleComputers) watch(ctx context.Context) {
 	ticker := time.NewTicker(idleSweepInterval)
@@ -74,6 +90,10 @@ func (i *idleComputers) sweep(ctx context.Context, now time.Time) {
 	if timeout == 0 {
 		return
 	}
+	if f.memory != nil {
+		f.memory.computer.sweepIdle(ctx, now, timeout)
+		f.skills.computer.sweepIdle(ctx, now, timeout)
+	}
 	all, err := f.deps.Store.Computers(ctx)
 	if err != nil {
 		f.log.Error("list computers for the idle sweep", "error", err)
@@ -84,13 +104,13 @@ func (i *idleComputers) sweep(ctx context.Context, now time.Time) {
 	}
 	for _, cx := range i.idle(all, now, timeout) {
 		// Serialize the last check and stop with a project read acquiring its lease.
-		f.startMu.Lock()
+		unlock := f.locks.lock(cx.ID)
 		if i.inUse(cx) {
-			f.startMu.Unlock()
+			unlock()
 			continue
 		}
 		_, err := f.changeState(ctx, cx, f.stopComputer)
-		f.startMu.Unlock()
+		unlock()
 		if err != nil {
 			f.log.Error("stop idle computer", "computer_id", cx.ID, "error", err)
 			continue
@@ -129,10 +149,22 @@ func (i *idleComputers) inUse(cx store.Computer) bool {
 	return i.fleet.runs.computersInUse()[cx.ID]
 }
 
-// watchIdleCompaction checks the home session after Core has been idle.
+// idleCheck names what an idle compaction check looked at: the home session's
+// head entry and the fill the check measured against.
+type idleCheck struct {
+	head string
+	fill int
+}
+
+// watchIdleCompaction checks the home session after Core has been idle. A
+// check builds a whole run to measure the conversation, so one that found
+// nothing to compact is not repeated until the conversation moves on: the
+// session's head entry changes, or the fill setting does. A change of model,
+// and with it of the context window, waits for the next entry like that.
 func (s *Server) watchIdleCompaction(ctx context.Context) {
 	ticker := time.NewTicker(idleSweepInterval)
 	defer ticker.Stop()
+	var nothing idleCheck
 	for {
 		select {
 		case <-ctx.Done():
@@ -149,8 +181,15 @@ func (s *Server) watchIdleCompaction(ctx context.Context) {
 			if err != nil {
 				continue
 			}
+			check := idleCheck{head: home.HeadEntryID, fill: fill}
+			if check == nothing {
+				continue
+			}
 			_, _, err = s.runs.launch(ctx, home.ID, "", job{compact: true, idle: true, priority: inference.Maintenance, idleFill: fill, idleFor: idleFor})
-			if err != nil && !errors.Is(err, agent.ErrNothingToCompact) && !isConflict(err) && ctx.Err() == nil {
+			switch {
+			case errors.Is(err, agent.ErrNothingToCompact):
+				nothing = check
+			case err != nil && !isConflict(err) && ctx.Err() == nil:
 				s.log.Warn("start idle compaction", "error", err)
 			}
 		}

@@ -39,6 +39,113 @@ type privateComputer struct {
 	mu sync.Mutex
 	// id caches the recorded id once known.
 	id atomic.Pointer[string]
+
+	// leaseMu guards the lease state. held counts the operations in progress
+	// in the computer, and up is set once an operation has made sure it
+	// runs and cleared when the idle sweep stops it, so that an operation in
+	// a computer that is up does not ask Docker first.
+	leaseMu sync.Mutex
+	held    int
+	up      bool
+}
+
+// The private computers are not rows in computers, so the idle sweep over rows
+// never sees them. They are kept by leases instead: each operation in one
+// holds a lease on it, starting it if it is stopped, and the sweep stops one
+// that holds no lease and has gone unused for the idle timeout. The next
+// operation starts it again.
+
+// lease holds the computer for one operation and returns what ends it. ensure
+// makes the computer exist and run; it is called only when the computer is not
+// known to be up. The computer's lock orders the lease against the sweep's
+// stop: a stop that saw no lease completes before this lease starts the
+// computer again.
+func (p *privateComputer) lease(ctx context.Context, ensure func(context.Context) error) (func(), error) {
+	f := p.fleet
+	id := p.id.Load()
+	if id == nil {
+		rec, err := p.ensureID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		p.id.Store(&rec)
+		id = &rec
+	}
+	defer f.locks.lock(*id)()
+	p.leaseMu.Lock()
+	up := p.up
+	p.leaseMu.Unlock()
+	if !up {
+		if err := ensure(ctx); err != nil {
+			return nil, err
+		}
+		p.setUp(true)
+	}
+	p.leaseMu.Lock()
+	p.held++
+	p.leaseMu.Unlock()
+	return func() {
+		f.idle.used(*id, time.Now())
+		p.leaseMu.Lock()
+		p.held--
+		p.leaseMu.Unlock()
+	}, nil
+}
+
+func (p *privateComputer) setUp(up bool) {
+	p.leaseMu.Lock()
+	defer p.leaseMu.Unlock()
+	p.up = up
+}
+
+func (p *privateComputer) holders() int {
+	p.leaseMu.Lock()
+	defer p.leaseMu.Unlock()
+	return p.held
+}
+
+// sweepIdle stops the computer if it holds no lease and was last used at
+// least timeout before now. One seen running for the first time counts as used
+// now.
+func (p *privateComputer) sweepIdle(ctx context.Context, now time.Time, timeout time.Duration) {
+	f := p.fleet
+	idp := p.id.Load()
+	if idp == nil {
+		return
+	}
+	id := *idp
+	// Under the lock no operation can take a lease, so a computer seen
+	// unheld and unused stays that way until it is stopped.
+	unlock := f.locks.lock(id)
+	if p.holders() > 0 {
+		unlock()
+		f.idle.used(id, now)
+		return
+	}
+	host, err := f.deps.Computers.Inspect(ctx, id)
+	if err != nil || host.State != computer.StateRunning {
+		p.setUp(false)
+		f.idle.forget(id)
+		unlock()
+		return
+	}
+	if at, seen := f.idle.lastUse(id); !seen || now.Sub(at) < timeout {
+		if !seen {
+			f.idle.used(id, now)
+		}
+		unlock()
+		return
+	}
+	err = f.deps.Computers.Stop(ctx, &host)
+	if err == nil {
+		p.setUp(false)
+	}
+	unlock()
+	if err != nil {
+		f.log.Error("stop idle helper computer", "helper", p.noun, "error", err)
+		return
+	}
+	f.log.Info("idle helper computer stopped", "helper", p.noun, "idle_timeout", timeout.String())
 }
 
 // ensure makes the computer exist and run, and returns it. Calling it again
@@ -159,6 +266,11 @@ func (m *memoryHost) repository(ctx context.Context) (*repo.Repository, error) {
 	return repo.NewRepository(ex), nil
 }
 
+// lease holds the memory computer for one operation.
+func (m *memoryHost) lease(ctx context.Context) (func(), error) {
+	return m.computer.lease(ctx, m.ensure)
+}
+
 // current returns Core's memory writer, or nil until recovery has finished.
 // Nothing may serve or write memory before then: the index can be behind the
 // files after a crash, and files can have been edited outside Eika.
@@ -188,12 +300,23 @@ func (h *skillsHost) ensure(ctx context.Context) error {
 	return err
 }
 
+// lease holds the skills installer for one operation.
+func (h *skillsHost) lease(ctx context.Context) (func(), error) {
+	return h.computer.lease(ctx, h.ensure)
+}
+
 // volume returns the skills volume's operations, starting the installer if it
 // is stopped. It is for Core's skill installer alone.
 func (h *skillsHost) volume(ctx context.Context) (*volume.Volume, error) {
 	if err := h.ensure(ctx); err != nil {
 		return nil, err
 	}
+	return h.running(ctx)
+}
+
+// running returns the operations of the skills volume in the installer, which
+// must be running.
+func (h *skillsHost) running(ctx context.Context) (*volume.Volume, error) {
 	ex, err := h.computer.executor(ctx)
 	if err != nil {
 		return nil, err

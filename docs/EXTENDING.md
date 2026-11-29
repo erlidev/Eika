@@ -810,10 +810,20 @@ to the payload's shape.
 A page is a route and an entry in the shell's navigation. Write the page in
 the feature that owns its data (`features/chat` is the model), export it from
 the feature's `index.ts`, then add a route under the shell in
-`web/src/app/App.tsx` and one entry to `pages` in `web/src/app/pages.ts`:
+`web/src/app/App.tsx` and one entry to `pages` in `web/src/app/pages.ts`.
+Chat is imported as usual because the app opens on it. Every other page is
+loaded the first time it is visited, so it stays out of the main bundle: the
+shell shows a notice while its chunk loads. Anything else the shell needs from
+the feature, such as a badge count or an event hook, is imported from a file
+of its own (`features/inbox/queries`), never from an `index.ts` that also
+exports the page, or the page comes back into the main bundle.
 
 ```tsx
 // web/src/app/App.tsx
+const ActivityPage = lazy(() =>
+  import("@/features/activity").then((m) => ({ default: m.ActivityPage })),
+);
+
 <Route element={<Shell />}>
   <Route index element={<ChatPage />} />
   <Route path="/activity" element={<ActivityPage />} />

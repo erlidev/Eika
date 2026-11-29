@@ -5,7 +5,9 @@ package server_test
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/erlidev/eika/internal/computer"
 	"github.com/erlidev/eika/internal/event"
 	"github.com/erlidev/eika/internal/memory"
 )
@@ -200,6 +202,46 @@ func TestInboxAPI(t *testing.T) {
 	}
 }
 
+// A memory that went pending only because the guard did not answer is
+// promoted once the guard screens it clean. One a hit made pending, and one
+// pending for no recorded screen, stay for the user.
+func TestRescreenPromotesOnlyMemoriesPendingForWantOfAGuard(t *testing.T) {
+	a := newAPI(t)
+	a.host.egressControl = true
+	if err := a.RecoverMemory(t.Context()); err != nil {
+		t.Fatalf("RecoverMemory: %v", err)
+	}
+	for name, screen := range map[string]*memory.ScreenResult{
+		"unscanned": {Unscanned: true, Spans: []memory.ScreenSpan{}},
+		"hit":       {MaxScore: 0.95, Spans: []memory.ScreenSpan{{Field: "body", Start: 0, End: 4, Score: 0.95, Text: "body"}}},
+		"outside":   nil,
+	} {
+		if _, err := a.MemoryWriter().Write(t.Context(), memory.Request{Name: name, Type: "fact", Body: "body " + name,
+			Description: "Use when the user asks about measurements.", Source: "session s1", State: "pending", Screen: screen}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Recovery looks at the pending memories, as the guard coming back does.
+	if err := a.RecoverMemory(t.Context()); err != nil {
+		t.Fatalf("RecoverMemory again: %v", err)
+	}
+	state := func(name string) string {
+		rec, err := a.MemoryWriter().Get(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.State
+	}
+	for deadline := time.Now().Add(10 * time.Second); state("unscanned") != "active"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the unscanned memory was not promoted")
+		}
+	}
+	if state("hit") != "pending" || state("outside") != "pending" {
+		t.Errorf("states: hit %s, outside %s, want both pending", state("hit"), state("outside"))
+	}
+}
+
 func TestSkillsInstallerIsPrivate(t *testing.T) {
 	a := newAPI(t)
 	a.host.egressControl = true
@@ -235,5 +277,47 @@ func TestSkillsInstallerIsPrivate(t *testing.T) {
 	// It is not the memory computer, and has its own id.
 	if mem, err := a.store.EnsureMemoryComputerID(t.Context()); err != nil || mem == id {
 		t.Errorf("memory id %q equals installer id %q, %v", mem, id, err)
+	}
+}
+
+func TestHelperComputersStopWhenIdleAndStartOnUse(t *testing.T) {
+	a := newAPI(t)
+	a.host.egressControl = true
+	if err := a.RecoverMemory(t.Context()); err != nil {
+		t.Fatalf("RecoverMemory: %v", err)
+	}
+	if err := a.EnsureSkillsInstaller(t.Context()); err != nil {
+		t.Fatalf("EnsureSkillsInstaller: %v", err)
+	}
+	memoryID, _ := a.store.MemoryComputerID(t.Context())
+	skillsID, _ := a.store.SkillsComputerID(t.Context())
+	state := func(id string) computer.State {
+		t.Helper()
+		cx, err := a.host.Inspect(t.Context(), id)
+		if err != nil {
+			t.Fatalf("inspect %s: %v", id, err)
+		}
+		return cx.State
+	}
+
+	start := time.Now()
+	a.SweepIdle(t.Context(), start)
+	a.SweepIdle(t.Context(), start.Add(14*time.Minute))
+	if state(memoryID) != computer.StateRunning || state(skillsID) != computer.StateRunning {
+		t.Fatal("a helper computer stopped before the idle timeout")
+	}
+	a.SweepIdle(t.Context(), start.Add(16*time.Minute))
+	if state(memoryID) != computer.StateStopped || state(skillsID) != computer.StateStopped {
+		t.Fatalf("helpers after the idle timeout = %s, %s; want both stopped", state(memoryID), state(skillsID))
+	}
+
+	// The next memory operation starts the memory computer again, and leaves
+	// the installer stopped.
+	if _, err := a.MemoryWriter().Write(t.Context(), memory.Request{Name: "units", Type: "preference", Body: "metric units",
+		Description: "Use when the user asks about measurements.", Source: "session s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if state(memoryID) != computer.StateRunning || state(skillsID) != computer.StateStopped {
+		t.Errorf("after a memory write = %s, %s; want memory running, skills stopped", state(memoryID), state(skillsID))
 	}
 }

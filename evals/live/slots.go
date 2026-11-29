@@ -351,6 +351,7 @@ func playSessions(ctx context.Context, t *Target, p provider.Provider, source co
 				ThinkingSwitch: provider.SwitchTemplate,
 				Recorder:       records,
 				Counter:        counter.New(source),
+				ExactCounting:  true,
 				Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 				Inference:      agent.Inference{Queue: q, Pool: "bench", Endpoint: "bench"},
 			}),

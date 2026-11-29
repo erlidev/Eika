@@ -88,6 +88,31 @@ func TestSetSettingsWritesAllOrNothing(t *testing.T) {
 	}
 }
 
+func TestSettingReadsFollowWrites(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+
+	if _, err := st.Setting(ctx, "a"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("Setting before any write: err = %v, want ErrNotFound", err)
+	}
+	if err := st.SetSettings(ctx, map[string]json.RawMessage{"a": json.RawMessage(`1`)}); err != nil {
+		t.Fatalf("SetSettings: %v", err)
+	}
+	// Both reads are served from memory by now; a write must still show.
+	if got, err := st.Setting(ctx, "a"); err != nil || string(got.Value) != "1" {
+		t.Fatalf("Setting = %s, %v; want 1", got.Value, err)
+	}
+	if err := st.SetSettings(ctx, map[string]json.RawMessage{"a": json.RawMessage(`2`), "b": json.RawMessage(`3`)}); err != nil {
+		t.Fatalf("SetSettings: %v", err)
+	}
+	if got, err := st.Setting(ctx, "a"); err != nil || string(got.Value) != "2" {
+		t.Errorf("Setting after a write = %s, %v; want 2", got.Value, err)
+	}
+	if all, err := st.Settings(ctx); err != nil || len(all) != 2 {
+		t.Errorf("Settings after a write = %v, %v; want both keys", all, err)
+	}
+}
+
 func TestAbortRunningRunsClosesRowsFromAnEarlierProcess(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := t.Context()
@@ -172,8 +197,9 @@ func TestSetSessionHeadIsGuarded(t *testing.T) {
 	}
 }
 
-// Every append takes the session row lock, so concurrent writers leave one
-// chain with dense sequence numbers, whatever order they ran in.
+// Every append takes the session row lock, so concurrent writers, single
+// appends and batches alike, leave one chain with dense sequence numbers and
+// the head at its end, whatever order they ran in.
 func TestConcurrentAppendsKeepOneChain(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := t.Context()
@@ -182,18 +208,26 @@ func TestConcurrentAppendsKeepOneChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	const writers = 20
+	entry := store.Entry{Kind: store.KindUser, Payload: json.RawMessage(`{"content":"x"}`)}
 	var wg sync.WaitGroup
-	for range writers {
+	for i := range writers {
 		wg.Go(func() {
-			if _, err := st.AppendEntry(ctx, sess.ID, store.Entry{Kind: store.KindUser, Payload: json.RawMessage(`{"content":"x"}`)}); err != nil {
+			var err error
+			if i%2 == 0 {
+				_, err = st.AppendEntry(ctx, sess.ID, entry)
+			} else {
+				err = st.AppendEntries(ctx, sess.ID, entry, entry)
+			}
+			if err != nil {
 				t.Errorf("concurrent append: %v", err)
 			}
 		})
 	}
 	wg.Wait()
+	const total = writers/2 + writers
 	path, err := st.SessionPath(ctx, sess.ID)
-	if err != nil || len(path) != writers {
-		t.Fatalf("SessionPath = %d entries, %v; want one chain of %d", len(path), err, writers)
+	if err != nil || len(path) != total {
+		t.Fatalf("SessionPath = %d entries, %v; want one chain of %d", len(path), err, total)
 	}
 	parent := ""
 	for i, e := range path {

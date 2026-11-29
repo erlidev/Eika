@@ -13,6 +13,7 @@ import (
 	"github.com/erlidev/eika/internal/event"
 	"github.com/erlidev/eika/internal/inference"
 	"github.com/erlidev/eika/internal/store"
+	"github.com/erlidev/eika/internal/wait"
 )
 
 // Store is the session storage used by the lifecycle service.
@@ -156,6 +157,8 @@ type Service struct {
 	events   event.Emitter
 	log      *slog.Logger
 	wg       sync.WaitGroup
+	// questions are the waits of children asking Eika, by question id.
+	questions wait.Broker[struct{}, string]
 
 	mu     sync.Mutex
 	closed bool
@@ -170,7 +173,8 @@ type execution struct {
 	reported bool
 	err      error
 	result   store.Session
-	question *pendingQuestion
+	// question is the id of the child's pending question, or empty.
+	question string
 }
 
 // New creates a service bounded by ctx. Close must run before storage closes.
@@ -264,18 +268,25 @@ func (s *Service) Message(ctx context.Context, parent, name, text string, priori
 		return store.Session{}, false, err
 	}
 	if active := s.active[child.ID]; active != nil {
-		if active.cancelled || active.question == nil || questionID == "" || active.question.id != questionID || !active.question.live() {
+		if active.cancelled || questionID == "" || active.question != questionID {
 			return child, false, nil
 		}
-		if err := active.question.accept(text); err != nil {
+		// The child leaves Waiting only once the answer is accepted, and the
+		// answer is delivered only once that has been recorded.
+		var stateErr error
+		err := s.questions.AnswerThen(questionID, text, func() error {
+			child, stateErr = s.state(ctx, child, store.SessionRunning, "")
+			return stateErr
+		})
+		switch {
+		case errors.Is(err, wait.ErrNotWaiting):
+			return child, false, nil
+		case stateErr != nil:
+			return store.Session{}, false, stateErr
+		case err != nil:
 			return child, false, err
 		}
-		child, err = s.state(ctx, child, store.SessionRunning, "")
-		if err != nil {
-			return store.Session{}, false, err
-		}
-		active.question.answer <- text
-		active.question = nil
+		active.question = ""
 		return child, true, nil
 	}
 	if questionID != "" {

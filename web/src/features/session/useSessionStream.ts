@@ -157,6 +157,8 @@ export function useSessionStream(sessionId: string | undefined): TranscriptPages
     )
       return;
     const current = generation.current;
+    // The turns in flight include any whose first delta is still waiting.
+    useSessionStore.getState().flush();
     const state = useSessionStore.getState();
     const newest = state.entries.at(-1)?.id;
     const revision = state.revision;

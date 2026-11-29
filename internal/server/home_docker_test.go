@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/erlidev/eika/internal/computer"
 	"github.com/erlidev/eika/internal/provider"
 	"github.com/erlidev/eika/internal/provider/providertest"
 	"github.com/erlidev/eika/internal/server"
@@ -75,7 +76,7 @@ func TestEnsureHomeCreatesAndStartsTheHomeComputer(t *testing.T) {
 	if a.containers() != 1 {
 		t.Errorf("containers = %d, want 1", a.containers())
 	}
-	if got := a.host.confinements(home.ID); len(got) == 0 || got[0].Limits.PIDs != 4096 {
+	if got := a.host.confinements(home.ID); len(got) == 0 || got[0].Limits != (computer.Limits{CPUs: 2, MemoryBytes: 4096 << 20, PIDs: 4096}) {
 		t.Errorf("home was created with %+v, want the sandbox defaults", got)
 	}
 }

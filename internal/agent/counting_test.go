@@ -109,8 +109,42 @@ func TestCountingDoesNotChangeWhatIsSent(t *testing.T) {
 			}
 		})
 	}
-	if counted.RenderCalls() == 0 {
-		t.Error("the rendering server was never asked to count; the comparison proves nothing")
+}
+
+// A request is sized by its estimate while it is far from the compaction point,
+// which asks the endpoint nothing, and by the exact count near it, so that the
+// compaction triggers where the exact count says. The fake tokenizer reads a
+// message as a third more tokens than the estimate says.
+func TestCompactionStillTriggersOnTheExactCountNearTheThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		messages int
+		compacts bool
+		rendered bool
+	}{
+		{"far below the threshold the estimate is enough", 4, false, false},
+		{"near the threshold the exact count compacts", 12, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := providertest.NewTokenServer(providertest.RoutesPrompt,
+				providertest.Text("SUMMARY"), providertest.Text("PREFIX"), providertest.Text("answer"))
+			store := newMemoryStore()
+			a := agent.New(server, nil, agent.Options{
+				Store: store, Counter: counter.New(server), Logger: quietLogger(),
+				ContextWindow: 2000,
+				Compaction:    agent.CompactionSettings{Auto: true, ReserveTokens: 400, KeepRecentTokens: 300},
+			})
+			s := sessionOf(history(tc.messages, 100))
+			if err := a.Run(t.Context(), s, provider.UserMessage("next")); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if got := len(store.compactions["s1"]) > 0; got != tc.compacts {
+				t.Errorf("compacted = %v, want %v", got, tc.compacts)
+			}
+			if got := server.RenderCalls() > 0; got != tc.rendered {
+				t.Errorf("the endpoint was asked to render = %v, want %v", got, tc.rendered)
+			}
+		})
 	}
 }
 

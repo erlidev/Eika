@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ type History interface {
 	HistoryWindow(context.Context, string, int, int) ([]store.Entry, error)
 	Entry(context.Context, string) (store.Entry, error)
 	EntryBySequence(context.Context, string, int64) (store.Entry, error)
+	ToolCallNames(ctx context.Context, sessionID string, callIDs []string) (map[string]string, error)
 	Session(context.Context, string) (store.Session, error)
 	SessionPath(context.Context, string) ([]store.Entry, error)
 	Subagent(context.Context, string, string) (store.Session, error)
@@ -164,7 +166,17 @@ type historyEntry struct {
 	Truncated bool            `json:"truncated,omitempty"`
 	// child marks text from a session other than the caller's own.
 	child bool
+	// sessionID and callID say which tool call a tool result answers, and
+	// ingested is true when its stored text is an untrusted wrapper that
+	// ingest screened (none of it unscanned). All three are read from the
+	// whole entry, before it is cut down for display.
+	sessionID, callID string
+	ingested          bool
 }
+
+// ingestedWebTools are the tools whose results are screened and wrapped before
+// they are stored, so a stored result of one is not screened again.
+var ingestedWebTools = []string{"web_fetch", "web_search"}
 
 // historyText keeps the indexed text and tool results readable without exposing
 // reasoning and model-call metrics as escaped JSON.
@@ -228,7 +240,15 @@ func historyView(e store.Entry, name string, full bool, query string) historyEnt
 		}
 		text = text[start:end]
 	}
-	return historyEntry{ID: e.ID, Sequence: e.Seq, Session: name, Time: e.CreatedAt, Kind: e.Kind, Content: text, Truncated: truncated}
+	view := historyEntry{ID: e.ID, Sequence: e.Seq, Session: name, Time: e.CreatedAt, Kind: e.Kind, Content: text, Truncated: truncated}
+	if e.Kind == store.KindToolResult {
+		var m provider.Message
+		if json.Unmarshal(e.Payload, &m) == nil && m.ToolCallID != "" {
+			view.sessionID, view.callID = e.SessionID, m.ToolCallID
+			view.ingested = strings.Contains(m.Content, "<untrusted ") && !strings.Contains(m.Content, ` status="unscanned"`)
+		}
+	}
+	return view
 }
 
 func historyName(s store.Session) string {
@@ -283,11 +303,13 @@ func (t historyTool) Call(ctx context.Context, call tool.CallContext, raw json.R
 	return res, nil
 }
 
-// screenChildren runs the text of every entry from a child session through the
+// screenChildren runs the text of the entries from a child session through the
 // gate, in place and in one batched call, and returns the removal count. The
-// caller's own history is not screened. A child can repeat a page it read, so
-// its raw transcript is untrusted the way a report is, and wrapped, since
-// unlike a report it is the unedited text of its tool results.
+// caller's own history is not screened. A child's raw transcript is untrusted
+// the way a report is, and wrapped, since unlike a report it is the unedited
+// text of its assistant messages and of every tool result. Only a web_fetch or
+// web_search result was screened before it was stored, so that one is not sent
+// again, unless the guard did not answer then.
 func (t historyTool) screenChildren(ctx context.Context, call tool.CallContext, result any) (int, error) {
 	if t.screen == nil {
 		return 0, nil
@@ -305,14 +327,25 @@ func (t historyTool) screenChildren(ctx context.Context, call tool.CallContext, 
 			}
 		}
 	}
-	var segs []sentry.Segment
-	var at []*historyEntry
+	var children []*historyEntry
 	for _, v := range views {
 		if v.child && v.Content != "" {
-			src := sentry.Source{Kind: sentry.SourceHistory, Session: call.SessionID, Run: call.RunID, Key: call.SessionID + ":" + call.CallID, Name: v.Session}
-			segs = append(segs, sentry.Segment{Source: src, Text: v.Content})
-			at = append(at, v)
+			children = append(children, v)
 		}
+	}
+	screened, err := t.alreadyScreened(ctx, children)
+	if err != nil {
+		return 0, err
+	}
+	var segs []sentry.Segment
+	var at []*historyEntry
+	for _, v := range children {
+		if screened[v] {
+			continue
+		}
+		src := sentry.Source{Kind: sentry.SourceHistory, Session: call.SessionID, Run: call.RunID, Key: call.SessionID + ":" + call.CallID, Name: v.Session}
+		segs = append(segs, sentry.Segment{Source: src, Text: v.Content})
+		at = append(at, v)
 	}
 	if len(segs) == 0 {
 		return 0, nil
@@ -330,6 +363,32 @@ func (t historyTool) screenChildren(ctx context.Context, call tool.CallContext, 
 		removed += got[i].Removed
 	}
 	return removed, nil
+}
+
+// alreadyScreened returns the entries that are the stored result of a
+// web_fetch or web_search whose text ingest screened. The tool is read from the
+// assistant entry that made the call, never from the result's own text, which a
+// tool could shape to look screened.
+func (t historyTool) alreadyScreened(ctx context.Context, entries []*historyEntry) (map[*historyEntry]bool, error) {
+	calls := map[string][]string{} // session to the call ids to look up
+	for _, v := range entries {
+		if v.ingested {
+			calls[v.sessionID] = append(calls[v.sessionID], v.callID)
+		}
+	}
+	done := map[*historyEntry]bool{}
+	for session, ids := range calls {
+		names, err := t.history.ToolCallNames(ctx, session, ids)
+		if err != nil {
+			return nil, fmt.Errorf("screen history: %w", err)
+		}
+		for _, v := range entries {
+			if v.ingested && v.sessionID == session && slices.Contains(ingestedWebTools, names[v.callID]) {
+				done[v] = true
+			}
+		}
+	}
+	return done, nil
 }
 
 const (

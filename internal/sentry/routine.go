@@ -2,7 +2,6 @@ package sentry
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -30,20 +29,9 @@ type RoutineChecker interface {
 
 // CheckRoutine screens the prompt and returns byte offsets into the original text.
 func (g *gate) CheckRoutine(ctx context.Context, prompt string) (RoutineWarning, error) {
-	threshold := g.Threshold
-	if g.ScreenSettings != nil {
-		var err error
-		threshold, _, err = g.ScreenSettings(ctx)
-		if err != nil {
-			return RoutineWarning{}, fmt.Errorf("read screen settings: %w", err)
-		}
-	}
-	if g.MemoryThreshold != nil {
-		var err error
-		threshold, err = g.MemoryThreshold(ctx)
-		if err != nil {
-			return RoutineWarning{}, fmt.Errorf("read memory threshold: %w", err)
-		}
+	threshold, _, err := g.storedTextSettings(ctx) // a routine prompt never blocks, so screen_required does not apply
+	if err != nil {
+		return RoutineWarning{}, err
 	}
 	clean, offsets := scan.StripInvisibleMap(strings.ToValidUTF8(prompt, "�"))
 	windows, unscanned := g.score(ctx, []Segment{{Source: Source{Kind: SourceKind("routine")}}}, []string{clean})
@@ -51,20 +39,11 @@ func (g *gate) CheckRoutine(ctx context.Context, prompt string) (RoutineWarning,
 		return RoutineWarning{}, err
 	}
 	result := RoutineWarning{Spans: []RoutineSpan{}, Unscanned: unscanned}
-	for _, group := range windows {
-		for _, w := range group {
-			if w.Score < threshold {
-				continue
-			}
-			start, end := runeStart(clean, max(w.Start, 0)), runeStart(clean, min(w.End, len(clean)))
-			if start >= end {
-				continue
-			}
-			a, b := offsets[start], offsets[end-1]
-			_, n := utf8.DecodeRuneInString(prompt[b:])
-			result.Spans = append(result.Spans, RoutineSpan{Start: a, End: b + n, Score: w.Score})
-			result.MaxScore = max(result.MaxScore, w.Score)
-		}
+	for _, h := range hits([]string{clean}, windows, threshold) {
+		a, b := offsets[h.Start], offsets[h.End-1]
+		_, n := utf8.DecodeRuneInString(prompt[b:])
+		result.Spans = append(result.Spans, RoutineSpan{Start: a, End: b + n, Score: h.Score})
+		result.MaxScore = max(result.MaxScore, h.Score)
 	}
 	return result, nil
 }

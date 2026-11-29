@@ -1,3 +1,5 @@
-/** The inbox feature: the Inbox page, its live badge count and its events. */
+/**
+ * The inbox feature: the Inbox page. The shell reads its badge count and its
+ * events from `queries.ts` directly, so that the page stays out of the main bundle.
+ */
 export { InboxPage } from "@/features/inbox/InboxPage";
-export { useInboxCount, useInboxEvents } from "@/features/inbox/queries";

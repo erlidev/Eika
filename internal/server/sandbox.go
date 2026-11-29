@@ -28,6 +28,11 @@ const (
 	// defaultPIDs is the process limit the home computer gets until the user
 	// sets another: a fork bomb stops there, a parallel build does not.
 	defaultPIDs = 4096
+	// defaultCPUs and defaultMemoryMB are the CPU and memory limits it gets
+	// until the user sets others: room for a build and a test run, and a
+	// runaway process cannot take the whole host.
+	defaultCPUs     = 2
+	defaultMemoryMB = 4096
 )
 
 // sandboxBody is what a computer's container may consume and reach.
@@ -188,7 +193,7 @@ func checkEgress(e egressBody) ([]string, error) {
 // sandboxDefaults returns the limits and egress the home computer gets: the
 // settings' choice, or the harness's own.
 func (f *computerFleet) sandboxDefaults(ctx context.Context) sandboxDefaults {
-	out := builtinSandboxDefaults()
+	out := f.builtinSandbox(ctx)
 	var limits limitsBody
 	if readSetting(ctx, f.deps.Store, f.log, settingSandboxLimits, &limits) {
 		out.Limits = limits
@@ -206,13 +211,35 @@ func (f *computerFleet) sandboxDefaults(ctx context.Context) sandboxDefaults {
 }
 
 // builtinSandboxDefaults are the sandbox defaults until the user sets
-// others: no CPU or memory limit, a process limit, and public egress with the
-// suggested allowlist ready for when it is turned on.
+// others: two CPUs, 4 GiB of memory and a process limit, and public egress with
+// the suggested allowlist ready for when it is turned on. A computer made
+// before these limits existed keeps the limits its row records.
 func builtinSandboxDefaults() sandboxDefaults {
 	return sandboxDefaults{
-		Limits: limitsBody{PIDs: defaultPIDs},
+		Limits: limitsBody{CPUs: defaultCPUs, MemoryMB: defaultMemoryMB, PIDs: defaultPIDs},
 		Egress: egressBody{Mode: string(egress.ModePublic), Allow: slices.Clone(egress.DefaultAllowlist)},
 	}
+}
+
+// builtinSandbox is builtinSandboxDefaults held to what the Docker host has,
+// since Docker refuses a CPU limit above its core count. A host that cannot
+// be asked keeps the defaults.
+func (f *computerFleet) builtinSandbox(ctx context.Context) sandboxDefaults {
+	out := builtinSandboxDefaults()
+	if f.deps.Computers == nil {
+		return out
+	}
+	capacity, err := f.deps.Computers.Capacity(ctx)
+	if err != nil {
+		return out
+	}
+	if capacity.CPUs > 0 {
+		out.Limits.CPUs = min(out.Limits.CPUs, float64(capacity.CPUs))
+	}
+	if capacity.MemoryBytes > 0 {
+		out.Limits.MemoryMB = min(out.Limits.MemoryMB, capacity.MemoryBytes>>20)
+	}
+	return out
 }
 
 // confinement is what a computer's container is created and confined with.

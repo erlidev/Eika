@@ -3,7 +3,9 @@ package event
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 // subscriberBuffer is how many events one subscriber may fall behind before
@@ -19,9 +21,12 @@ const subscriberBuffer = 256
 type Bus struct {
 	log *slog.Logger
 
-	mu   sync.Mutex
-	next int64
-	subs map[int64]*Subscription
+	// subs is copy-on-write: Emit loads the current slice without a lock or
+	// an allocation, and Subscribe and Close, which are rare, publish a new
+	// slice under mu.
+	subs atomic.Pointer[[]*Subscription]
+
+	mu sync.Mutex // serializes writers of subs
 }
 
 // NewBus returns an empty bus.
@@ -29,22 +34,28 @@ func NewBus(log *slog.Logger) *Bus {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Bus{log: log, subs: make(map[int64]*Subscription)}
+	return &Bus{log: log}
 }
 
 // Emit delivers e to every subscriber of its topic. It never blocks: a
 // subscriber whose buffer is full loses the event and is told how many it lost
 // with a bus.dropped event as soon as it reads again.
 func (b *Bus) Emit(_ context.Context, e Event) {
-	b.mu.Lock()
-	subs := make([]*Subscription, 0, len(b.subs))
-	for _, s := range b.subs {
-		subs = append(subs, s)
+	subs := b.subs.Load()
+	if subs == nil {
+		return
 	}
-	b.mu.Unlock()
-	for _, s := range subs {
+	for _, s := range *subs {
 		s.deliver(e)
 	}
+}
+
+// current returns the published subscriber slice, which is never mutated.
+func (b *Bus) current() []*Subscription {
+	if p := b.subs.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // Subscribe returns a subscription that receives the events of the given
@@ -60,24 +71,34 @@ func (b *Bus) Subscribe(topics ...string) *Subscription {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.next++
-	s.id = b.next
-	b.subs[s.id] = s
+	next := append(slices.Clone(b.current()), s)
+	b.subs.Store(&next)
 	return s
 }
 
 // Subscribers reports how many open subscriptions the bus has.
 func (b *Bus) Subscribers() int {
+	return len(b.current())
+}
+
+// remove publishes the subscriber slice without s.
+func (b *Bus) remove(s *Subscription) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return len(b.subs)
+	cur := b.current()
+	next := make([]*Subscription, 0, len(cur))
+	for _, o := range cur {
+		if o != s {
+			next = append(next, o)
+		}
+	}
+	b.subs.Store(&next)
 }
 
 // Subscription is one client's view of the bus: a set of topics and the
 // events published on them.
 type Subscription struct {
 	bus *Bus
-	id  int64
 	ch  chan Event
 
 	mu      sync.Mutex
@@ -115,9 +136,7 @@ func (s *Subscription) Topics() []string {
 // Close stops the subscription and closes its channel. Closing twice is
 // harmless, which lets the reader and the writer both defer it.
 func (s *Subscription) Close() {
-	s.bus.mu.Lock()
-	delete(s.bus.subs, s.id)
-	s.bus.mu.Unlock()
+	s.bus.remove(s)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

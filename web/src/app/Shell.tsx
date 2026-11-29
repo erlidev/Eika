@@ -7,6 +7,7 @@
  * rail and in the phone's header, and the halt banner sits under the header.
  */
 
+import { lazy, Suspense, useState } from "react";
 import { Outlet, useLocation } from "react-router";
 
 import { HaltSlot } from "@/app/HaltSlot";
@@ -14,18 +15,37 @@ import { BottomBar, Rail, railWidth } from "@/app/Navigation";
 import { pageAt } from "@/app/pages";
 import { ThemeToggle } from "@/app/ThemeToggle";
 import { ImageViewer } from "@/components/MessageImages";
+import { Notice } from "@/components/Notice";
 import { HaltBanner, useHaltEvents } from "@/features/halt";
-import { useInboxEvents } from "@/features/inbox";
+import { useInboxEvents } from "@/features/inbox/queries";
 import { useMemoryEvents } from "@/features/memory/events";
 import { useSkillsEvents } from "@/features/skills/events";
 import { Toasts } from "@/features/notifications";
 import { useMCPEvents } from "@/features/mcp";
 import { useSessionUpdates } from "@/features/sessions";
 import { GuardBanner } from "@/features/settings/GuardBanner";
-import { SettingsDialog } from "@/features/settings";
+import { useSettingsDialog } from "@/features/settings";
 import { useNarrow } from "@/lib/useNarrow";
 import { useViewportAnchor } from "@/lib/useViewportAnchor";
 import { cn } from "@/lib/utils";
+
+// The settings are many tabs and most visits never open them, so the dialog
+// loads the first time it is asked for and then stays mounted.
+const SettingsDialog = lazy(() =>
+  import("@/features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
+
+function SettingsSlot() {
+  const open = useSettingsDialog((s) => s.open);
+  const [asked, setAsked] = useState(open);
+  if (open && !asked) setAsked(true);
+  if (!asked) return null;
+  return (
+    <Suspense>
+      <SettingsDialog />
+    </Suspense>
+  );
+}
 
 export function Shell() {
   const page = pageAt(useLocation().pathname);
@@ -61,12 +81,20 @@ export function Shell() {
         <HaltBanner />
         <GuardBanner />
         <main className="relative flex min-h-0 flex-1 flex-col">
-          <Outlet />
+          <Suspense
+            fallback={
+              <Notice tone="pending" className="m-3">
+                Loading…
+              </Notice>
+            }
+          >
+            <Outlet />
+          </Suspense>
           <Toasts />
         </main>
         {bar && <BottomBar />}
       </div>
-      <SettingsDialog />
+      <SettingsSlot />
       <ImageViewer />
     </div>
   );

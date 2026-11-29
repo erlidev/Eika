@@ -330,7 +330,9 @@ labelled session's `web_fetch` and `bash`. Design: `design/sentry.md`.
   publishes eikad on loopback for `make dev`.
 - **The sandbox config is a row** (`computers.sandbox`): desired state,
   applied at create, when the Computer settings are saved (to `home`'s row),
-  and on every start, so partial applies converge. Default: 4096 processes, nothing else.
+  and on every start, so partial applies converge. Default: 2 CPUs, 4 GiB of memory (both held to the
+  host's capacity) and 4096 processes; a computer whose row records no CPU or
+  memory limit keeps running without one, and the user can save 0 for no limit.
 - **Limits change live** with `ContainerUpdate`: recreating would reset
   everything outside the volume at `/home/eika`. Docker cannot lift a CPU or memory limit,
   so "no limit" on an existing container means the whole host. Swap equals
@@ -795,6 +797,63 @@ labelled session's `web_fetch` and `bash`. Design: `design/sentry.md`.
   [Architecture](ARCHITECTURE.md#context-layout-and-prefix-stability)); a
   separate message beside the result (a notice the model might read as the
   user's).
+
+### Parallel read-only tool calls
+
+- **Consecutive read-only calls of one reply run together, up to four.** A
+  reply that asks for several calls used to run them one at a time, each waiting
+  for its gate decision, its tool and its database write. The loop now splits
+  the reply at every call whose tool is side-effecting (`tool.SideEffecting`:
+  anything not declared `ReadOnly`) and runs each run of two or more read-only
+  calls concurrently. A side-effecting call runs alone and is a barrier: it
+  starts after everything before it has finished and nothing after it starts
+  before it has. An unknown tool counts as side-effecting. `Decide` still runs
+  for every call, inside the call, as before.
+- **Results are stored in call order, as soon as their turn comes.** The
+  conversation and the session entries read as they did when the calls ran one
+  at a time, so the prefix the server caches does not change with how fast a
+  tool happened to be (see "Prefix stability"). Result `N` is stored when calls
+  `1..N` have finished, while later ones may still run. `tool.call` and
+  `tool.result` events are emitted as each call starts and ends, so they can
+  interleave; a client keys them by `call_id`. The repeated-call warning counts in
+  call order, before any call starts.
+- **A failure or a cancel answers every call exactly once.** The first call that
+  fails to run or to store ends the reply: the other calls of the run are
+  cancelled, those that already finished keep their result, and each that did
+  not is answered as abandoned (`abandonToolCalls`), as in a serial run.
+- **Rejected:** a bound above four (the sandbox and the gate are shared by
+  every run, and a reply rarely asks for more than a handful of reads);
+  reordering side-effecting calls past reads that follow them (a read after a
+  write may depend on it); storing a run's results in one transaction (it would
+  hold the earliest result back until the slowest call is done, and the
+  `agent.Store` wrappers each act per message).
+
+### Hot-path writes
+
+- **A model call is recorded behind the run.** `agent.record` asks a
+  `HeadRecorder` for the session's head entry in the run's own goroutine, since
+  it moves when the reply is stored, and hands the rest (counting the
+  reasoning, encoding the sections and tools, the insert) to a goroutine
+  chained after the previous record. `Run` waits for the chain before it
+  returns, so a normal end loses nothing; a process that dies mid-run can lose
+  the record of its last calls, which are for inspection only. The record no
+  longer reads the session row: the agent name comes from the run's definition
+  and the head from a one-column read. `RecordModelCall` returns the row
+  without its large documents. Rejected: tracking the head in the session
+  store (a snapshot refresh and the wake-up path write entries it cannot see);
+  storing sections and tools once per change (a schema change for a saving
+  nobody asked for).
+- **An entry is appended in one round trip.** `AppendEntry` and `AppendEntries`
+  send the row lock, the inserts and the head update as one pgx batch, which
+  the server runs as one transaction in that order, so `max(seq) + 1` and the
+  head are read after the lock exactly as before. Rejected: a single CTE
+  statement (its `max(seq)` subquery uses the statement's snapshot, taken before
+  the lock wait, so two writers could pick the same number). Parallel tool
+  results are stored one entry at a time, as each becomes next in call order.
+- **A session loads with one read of its row.** `session.Store.Load` passes the
+  row to `Store.PathToHead` instead of reading it again.
+- **Tool schemas and their sizes are built once per registry** for an agent,
+  not for every request.
 
 ### The stall timeout
 
@@ -1425,6 +1484,36 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
 - **A summary of drift is the sum of absolute drift.** Errors in opposite
   directions must not cancel to a clean report. A scenario fails on drift in any
   prediction called exact.
+- **The loop takes the estimate until a request nears a limit.** Before every
+  model call `Predict` could cost an `/apply-template`, boundary checks and
+  `/tokenize` round trips, since the conversation has grown since the last
+  exact count. `agent.predictCall` now asks `Estimate` first, which extends the
+  last measured request by the bytes added at the bytes per token learned, and
+  keeps it while the estimate grown by a margin stays under both the point where
+  compaction starts (the window less the reserve; the window when compaction is
+  off) and the window with the request's max output. The margin is 40% of the
+  estimate, or three times the running error of estimates when that is larger:
+  before the first measurement the estimate is bytes over four, which is a third
+  short on JSON or code. Above it the exact count is taken as before, so
+  compaction triggers where the exact count puts it and `fit` lowers max output
+  from the exact size. `Options.ExactCounting` takes the exact count every time, for the evals that check the counter. A call with no window has no limit and is always
+  estimated. The second prediction, made when the final delivery check refreshes
+  a message while the call holds its lease, is the estimate alone: the call was
+  sized before, and the prediction only feeds the measurement. Compaction's own
+  before and after counts stay exact. An endpoint that counts text only learns
+  its template weights from the text it tokenises when it observes a call, which
+  moves that work after the call but does not remove it. Rejected: a fixed
+  fraction of the window (a window of a million tokens would never be counted
+  exactly before the point that matters); trusting the estimate always (a late
+  compaction costs an overflow error and a retry); counting off the critical path
+  (the next call needs the anchor the measurement sets).
+- **`Estimate` does not wait for the network.** `Counter` serialises the calls
+  that talk to the endpoint (`Predict`, `Peek`, `Observe`, `Seed`, `CountText`)
+  on a channel of one, which a caller leaves when its context ends, and releases
+  its state lock while a request is in flight. `Estimate` and `EstimateError`
+  take the state lock alone, so a context preview or a memory count that holds
+  the endpoint's turn no longer holds back the run's estimate. The counter is
+  per session, so runs of other sessions never waited.
 - **Cost, measured on the bench at about 20k tokens (a prompt of 20,389
   tokens).** `/apply-template` takes 8 ms and `/tokenize` of the whole prompt 23 ms
   over the SSH forward, so a count with no cache is about 31 ms. With the cache a
@@ -1908,9 +1997,30 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
 
 - The shell uses a page list and routes, with Chat bound to home. Unknown
   tools render as JSON.
-- **The transcript is a pure reducer** (`transcript.ts`) keyed by `run_id`
+- **The transcript is a pure reducer** (`liveEvents.ts` and `entries.ts`, over
+  the state in `transcript.ts`) keyed by `run_id`
   for live turns and `entry_id` for stored entries, so content arriving twice
   draws once and a scripted event list is the whole test.
+- **Streamed text is applied once per animation frame.** `store.ts` holds
+  `message.delta`, `reasoning.delta` and `tool.output` events and folds the
+  run of them in with one state change, so a fast model costs one render per
+  frame, not one per token. Any other event or action folds the held deltas in
+  first, which keeps the delivered order; a timer covers a hidden tab, where
+  frames stop.
+- **Transcript code is highlighted only when its fence names a language, and
+  a streaming answer parses only its open tail.** Guessing a language tries
+  every grammar, which cost tens of milliseconds per token; an unlabelled
+  block is plain, as it is in the composer. While an answer streams,
+  `Markdown` splits it at blank lines (`lib/markdownBlocks.ts`) and renders
+  each settled block once; the finished answer renders whole, so it looks as
+  it would have without the split.
+- **The main bundle holds Chat and the shell, and nothing else is loaded
+  before it is needed.** Every other page, the settings dialog, the setup and
+  the MCP callback are lazy chunks, and so is the syntax highlighter
+  (`lib/highlighting.ts`): its grammars were a fifth of the app's script and
+  most visits show no code with a named language. Code is plain until the
+  chunk arrives, which is a moment on the first such block of a visit. The
+  main bundle went from 1213 kB (361 kB gzipped) to 618 kB (187 kB).
 - **No polling**: TanStack Query invalidated by events;
   `refetchOnWindowFocus` off.
 - One WebSocket per page with reference-counted topics.
@@ -2839,8 +2949,8 @@ operations are `Edit`, `SetPinned`, `ArchiveIf`, `Purge`, `List` and `Get`, and
 `Files.Remove` (`git rm` then a commit). Stale protection is `content_sha`, the
 digest of the file bytes, checked again inside the writer's lock: 409, nothing
 written. Edit requires it; the other changes check it when given. A user edit
-is screened with `CheckMemory` as an agent write is (default 3): credential is
-400, a flag makes an active memory pending and unpins it, an unavailable
+is checked with `CheckMemory` (default 3, changed in "Screening cost and trust"): credential is
+400, a flag no longer changes the state, an unavailable
 required screen is 503; a pending memory stays pending whatever an edit's
 verdict (only P5-12's accept promotes) and an archived one stays archived. Only
 an active memory can be pinned, so accepting a pending one never needs a pin
@@ -3229,6 +3339,106 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   `fetch_fixture_hosts` on private addresses. A deployment sets none; `make smoke`
   sets `model`, which is how it records the one push of a held run.
 
+## Server operations latency
+
+- **One lock per computer, not one for the server.** `startMu` held through a
+  cold start (up to a minute) blocked every other computer's run start. The
+  invariant it kept, that an idle stop which saw no run finishes before a run
+  claims the computer, only concerns one computer, so `computerLocks` keys the
+  lock by id. Lock order: a computer's lock, then `homeMu`.
+- **Settings are cached in the store.** Every write goes through
+  `Store.SetSettings`, which drops the cached table, so a cache there cannot go
+  stale; a cache in the server would need every writer, tests included, to call
+  it. `Setting` and `Settings` read the same copy. Rejected: a time-to-live,
+  which would let a write be missed for its length.
+- **Idle compaction remembers a check that found nothing.** The check builds a
+  run and tokenizes the conversation. It repeats only when the home head entry
+  or the fill setting changes; a change of model waits for the next entry.
+- **The helper computers are stopped when idle and started on use.** They are
+  leased per operation, not held for the process. Startup still starts them once:
+  the memory writer and the skill installer are published only after their
+  reconciliation, which needs the files. Rejected: reconciling on first use,
+  which leaves the memory and skills routes answering 503 until something asks.
+- **Sandboxes default to 2 CPUs and 4 GiB.** Held to the host's capacity. A
+  home row that records no limit keeps none; saving 0 still means no limit.
+- **Healthchecks poll fast only at startup** (`start_interval`), then once a
+  minute, and `searxng` is pinned to a dated tag since its releases are daily.
+
+## Screening cost and trust
+
+- **The gate remembers the guard's scores, not its decisions.** `gate.score` keeps
+  an in-memory LRU (4,096 texts, hashes and windows only, never text) keyed by
+  sha256 of the guard's identity and the exact text sent. The identity is the
+  `model@revision` the guard's `/health` last reported (`screen.Client.Identity`,
+  refreshed after a successful screen at most once a minute), else the guard's
+  URL. Thresholds, trust and `screen_required` are applied to the remembered
+  windows afterwards, so changing a setting takes effect at once. Only an answer
+  that covers every text is stored, so a failed call is retried. A cached text
+  still counts as scored while the guard is down. It is lost on restart.
+- **One deadline per guard request.** `screen.Timeout` (5 s) is set on each request
+  in `screen.Client`; the http.Client has none and the gate sets no outer one. A
+  screen of several batches takes at most 5 s a batch and the first failure ends
+  it, so a long input is never cut short by a deadline meant for one batch.
+- **`screen_required` is honored by memory writes only.** `storedTextSettings` is
+  the one threshold lookup for memories, skills and routine prompts (the memory
+  threshold, else the ingest one) and also returns `required`. A memory write is
+  an agent action that must not leave unscreened text behind, so with the guard
+  down it is rejected. A skill install and a routine prompt are the user's own;
+  their checks warn and never block (a hit or an unavailable guard is a stored
+  warning), as `CheckSkill` always did, so they ignore it.
+- **The user's own text is trusted like an Inbox accept.** A `PATCH` of a memory
+  still refuses a credential (400) and still returns 503 with `screen_required`
+  and no guard, but a screen hit or a guard that did not answer no longer makes
+  an active memory pending: it stays active and the spans go only to the audit
+  row. A pending memory stays pending, and the spans are kept for the Inbox. An
+  Inbox accept runs the credential scan alone and calls the guard only when
+  `screen_required` could still turn it away (`MemoryCandidate.CredentialsOnly`),
+  because the score never changed its outcome.
+- **A returning guard promotes memories left pending for want of it.** On the
+  guard's down-to-up change, and once when memory recovery finishes (a guard
+  already up at start raises no change), `rescreenPendingMemories` checks the
+  pending memories whose stored screen is `unscanned` with no spans and makes the
+  clean ones active, with a `rescreen_accept` audit row. A memory pending for a
+  hit, one with no stored screen (a file edited outside Eika) and one the user
+  answered or edited since (`content_sha`) are left alone. Passes never overlap:
+  a trigger during a pass asks for one more round, and a pass ends at the first
+  answer that says the guard is still down. A memory that now scores a hit stays
+  pending with its old `unscanned` record.
+- **History does not screen what ingest already screened.** `history_read` and
+  `history_search` skip a child's stored `web_fetch` or `web_search` result when it
+  carries the untrusted wrapper and no `unscanned` status. The tool comes from the
+  assistant entry that made the call (`Store.ToolCallNames`), not from the result's
+  text, which a tool such as `bash` could shape to look screened; an unknown tool
+  or an id two different tools used is screened.
+
+## One broker for human waits
+
+- **Three waits, one mechanism.** `ask_user`, a subagent's question to Eika and an
+  MCP elicitation each blocked a run on a person with their own map, mutex, channel
+  and answer check. They are now waits on `wait.Broker[Q, A]` (`internal/wait`): a
+  caller registers under an id, announces the wait its own way (event, notice),
+  blocks on it, and `Close`s it; the answerer calls `Answer`. `builtin.Questions` and
+  `mcp.Elicitations` stay as thin typed wrappers so callers, sentinel errors
+  (`ErrNoQuestion`, `ErrBadAnswer`, `ErrNoElicitation`, ...) and the HTTP API are
+  unchanged; `subagent.Service` holds a broker of its own. Wire types and events are
+  untouched. Each caller keeps its own broker rather than sharing one, because an
+  id names a wait of one kind and each kind has its own answer type and endpoint.
+- **`internal/wait` imports nothing of the module**, like `inference`, so `tool`,
+  `mcp` and `subagent` can all use it without a cycle.
+- **How a wait ends without an answer is one function.** `Broker.Policy` maps what
+  is asked to `Terms`: a `Timeout` and an `OnTimeout` result. Today no broker sets a
+  policy, so every wait lasts until it is answered or its run ends, as before. A
+  future "no answer: assume and continue" or an autonomous mode is a policy set where
+  the broker is built. A run that is cancelled always gets the context's error,
+  whatever the policy says.
+- **A wait whose run ended takes no answer.** `Answer` and `Pending` ignore a wait
+  whose context is done, which was a race the subagent path guarded by hand
+  (`live()`) and the other two did not.
+- **Not a wait: routine approval and tripwire holds.** A routine awaiting approval is
+  a stored `approved_at` that the scheduler reads, and a tripwire hold (`sentry/hold.go`)
+  makes the gate deny some actions of a run that carries on. Neither blocks a
+  goroutine on an answer, so neither uses the broker.
+
 ## Server subsystems own their state
 
 `internal/server` had one `Server` struct carrying about thirty fields and 300
@@ -3246,7 +3456,7 @@ locks, and `Server` is the composition root plus the HTTP adapters.
   boundary changes.
 - **What moved.**
   - `computerFleet` owns the home computer and the lifecycle of every computer
-    row: `startMu` (computer use reservations, idle stops, starts), `homeMu`,
+    row: the per-computer locks (`computerLocks`: use reservations, idle stops, starts), `homeMu`,
     the egress proxy token cache and the idle stopper. `EnsureHome`, the
     sandbox settings, `runExecutor`, `changeState`, reconciliation and
     `EgressPolicy` are its methods.

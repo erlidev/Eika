@@ -6,11 +6,11 @@
  * describing a session that is no longer on screen.
  */
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EikaEvent } from "@/api/events";
 import { useSessionStore } from "@/features/session/store";
-import { newTranscript } from "@/features/session/transcript";
+import { items, newTranscript } from "@/features/session/transcript";
 
 /** image is an attachment in the composer. */
 const image = { id: "i1", name: "a.png", mediaType: "image/png", data: "AAAA", size: 3 };
@@ -139,5 +139,53 @@ describe("rewinding", () => {
     expect(after.draft).toBe("the message being rewound");
     expect(after.draftImages).toEqual([image]);
     expect(after.model).toBe("gpt-5");
+  });
+});
+
+describe("streamed text", () => {
+  const event = (type: EikaEvent["type"], payload: unknown): EikaEvent => ({
+    type,
+    topic: "session:s1",
+    time: "2026-01-01T00:00:00Z",
+    payload,
+  });
+  const delta = (text: string) => event("message.delta", { run_id: "r1", text });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    useSessionStore.setState({ ...newTranscript(""), parked: {} });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("applies deltas once per frame, and any other event settles them first", () => {
+    const store = useSessionStore.getState();
+    store.open("s1");
+    let changes = 0;
+    const unsubscribe = useSessionStore.subscribe(() => {
+      changes += 1;
+    });
+
+    store.apply(delta("Hel"));
+    store.apply(delta("lo "));
+    store.apply(delta("there"));
+    expect(changes).toBe(0);
+    vi.advanceTimersByTime(1000);
+    expect(changes).toBe(1);
+
+    // A tool call arrives between two runs of prose: the first run is complete
+    // before the call, and the second is a message of its own after it.
+    store.apply(delta(", and"));
+    store.apply(event("tool.call", { run_id: "r1", call_id: "c1", name: "bash", arguments: {} }));
+    store.apply(delta("done"));
+    vi.advanceTimersByTime(1000);
+    unsubscribe();
+
+    expect(items(useSessionStore.getState())).toMatchObject([
+      { kind: "assistant", text: "Hello there, and", streaming: false },
+      { kind: "tool", callId: "c1" },
+      { kind: "assistant", text: "done", streaming: true },
+    ]);
   });
 });

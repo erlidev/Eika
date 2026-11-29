@@ -1007,7 +1007,7 @@ stores them.
 | `wakeups_max` | number | 20. |
 | `maintenance_idle_seconds`, `aging_seconds` | number | 120 and 300. |
 | `preempt_running` | boolean | `false`. |
-| `sandbox_limits` | object | No CPU or memory limit, and 4096 processes. |
+| `sandbox_limits` | object | 2 CPUs, 4096 MiB of memory (each held to what the Docker host has), and 4096 processes. A home computer made before these defaults keeps the limits it was made with. |
 | `sandbox_egress` | object | `public`, with the suggested allowlist: `github.com`, `*.github.com`, `*.githubusercontent.com`, `gitlab.com`, `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`, `proxy.golang.org`, `sum.golang.org`, `crates.io`, `*.crates.io`. |
 | `search_order` | array of strings | Every web provider in its default order: `searxng`, `exa`, `tavily`, `brave`, `marginalia`. |
 | `search_limits` | object | Every quota bucket's default, as `search_limits` takes it: Exa 900 a month, Tavily 1000, Brave 2000, Marginalia 100 a day, SearXNG and GitHub unlimited. |
@@ -1545,15 +1545,14 @@ precondition: send the one you read, and a change made against older content
 returns 409 and writes nothing. `PATCH` requires it; pin, unpin, archive and
 purge accept it and check it when given.
 
-Screening applies to the user's edits as it does to the agent's writes
-(P5-00 default 3). The edited description and body go through Sentry's memory
-check: a credential is refused with 400 and the reason (never the secret), even
-though the user typed it; a flagged text, or a guard that did not answer, makes
-an active memory `pending` (and unpinned) and keeps its text intact for the
-Inbox, where only the user's explicit accept makes it active; screening that is
+The user's own edits are trusted like an Inbox accept. The edited description
+and body go through Sentry's memory check: a credential is refused with 400 and
+the reason (never the secret), even though the user typed it; screening that is
 required but unavailable, or a check that cannot run, returns 503 and writes
-nothing. Editing a pending memory keeps it pending, whatever the check says;
-editing an archived one keeps it archived. Archive and purge need no screen.
+nothing. A flagged text, or a guard that did not answer, never changes the
+state: an active memory stays active (the flagged spans go only to the audit
+row), a pending one stays pending with the spans kept for the Inbox, and an
+archived one stays archived. Archive and purge need no screen.
 User changes (`edit`, `pin`, `unpin`, `archive`, `purge`) are written to the
 audit log as `setting` events of kind `memory`, with no text.
 
@@ -1589,7 +1588,7 @@ name returns 404.
 Requires `{content_sha: string}` and at least one of `description` (20 to 200
 characters, one line), `type`, `body` (at most 2048 bytes) and `expires`
 (`YYYY-MM-DD`, or `""` to clear). A field left out is kept. Returns the stored
-memory (200); check `state`, since a flagged edit returns `pending`. Errors:
+memory (200). Errors:
 400 for an invalid field or a credential, 404, 409 for a stale `content_sha`
 or an edit that would put the pinned section over 12 memories or 3,000 tokens,
 and 503 when screening or the exact token count is unavailable.

@@ -1,6 +1,6 @@
 /**
  * The streaming state of the session that is open. It is a thin Zustand shell
- * around the pure reducer in `transcript.ts`: the store owns which session is
+ * around the pure reducers in `liveEvents.ts` and `entries.ts`: the store owns which session is
  * open and nothing else, so the folding rules stay testable on their own.
  */
 
@@ -9,13 +9,29 @@ import { create } from "zustand";
 import type { EikaEvent } from "@/api/events";
 import type { Entry, SessionOutline } from "@/api/types";
 import type { DraftImage } from "@/features/session/attachments";
-import {
-  applyEntries,
-  applyEvent,
-  applyOutline,
-  newTranscript,
-} from "@/features/session/transcript";
+import { applyEntries, applyOutline } from "@/features/session/entries";
+import { applyEvent } from "@/features/session/liveEvents";
+import { newTranscript } from "@/features/session/transcript";
 import type { TranscriptState } from "@/features/session/transcript";
+
+/**
+ * batchedTypes are the events that only append streamed text. A model writes
+ * them many times a second, so each one is held until the next frame and the
+ * whole run of them is folded in by one state change. Every other event ends
+ * the run first, which keeps the order the connection delivered.
+ */
+const batchedTypes: ReadonlySet<string> = new Set([
+  "message.delta",
+  "reasoning.delta",
+  "tool.output",
+]);
+
+/**
+ * hiddenFlushMs is how long a hidden tab holds a delta. A browser pauses
+ * animation frames there, and the timer, which it only slows, is what keeps
+ * the transcript from falling behind until the tab comes back.
+ */
+const hiddenFlushMs = 250;
 
 /** Composing is what a session's composer holds: its model choice, its draft and the draft's images. */
 type Composing = { model: string; draft: string; draftImages: DraftImage[] };
@@ -62,8 +78,14 @@ export type SessionStore = TranscriptState & {
   rewound: () => void;
   /** chooseModel points this session's next run at a model. */
   chooseModel: (model: string) => void;
-  /** apply folds one stream event in. */
+  /**
+   * apply folds one stream event in. A streamed-text delta waits for the next
+   * animation frame; any other event, and any other action, applies the
+   * waiting deltas first, so events take effect in the order they arrived.
+   */
   apply: (e: EikaEvent) => void;
+  /** flush folds in the deltas that are waiting for the next frame. */
+  flush: () => void;
   /** addEntries merges stored pages into the transcript. */
   addEntries: (sessionId: string, entries: Entry[], completed?: readonly string[]) => void;
   /** setOutline removes entries outside the current branch from the view. */
@@ -78,73 +100,113 @@ export type SessionStore = TranscriptState & {
   dismissElicitation: (elicitationId: string) => void;
 };
 
-export const useSessionStore = create<SessionStore>((set) => ({
-  ...newTranscript(""),
-  model: "",
-  draft: "",
-  draftImages: [],
-  parked: {},
-  open: (sessionId) => {
-    set((state) => {
-      if (state.sessionId === sessionId) return state;
-      const { [sessionId]: restored, ...others } = state.parked;
-      const leaving: Composing = {
+export const useSessionStore = create<SessionStore>((rawSet) => {
+  let waiting: EikaEvent[] = [];
+  let cancelWaiting: (() => void) | undefined;
+
+  const flush = () => {
+    cancelWaiting?.();
+    cancelWaiting = undefined;
+    if (waiting.length === 0) return;
+    const batch = waiting;
+    waiting = [];
+    rawSet((state) => batch.reduce<TranscriptState>((next, e) => applyEvent(next, e), state));
+  };
+
+  // Every action that changes the state starts by settling the deltas that
+  // were delivered before it.
+  const set = (
+    partial: Partial<SessionStore> | ((state: SessionStore) => Partial<SessionStore>),
+  ) => {
+    flush();
+    rawSet(partial);
+  };
+
+  const wait = (e: EikaEvent) => {
+    waiting.push(e);
+    if (cancelWaiting !== undefined) return;
+    const frame =
+      typeof requestAnimationFrame === "function" ? requestAnimationFrame(flush) : undefined;
+    const timer = setTimeout(flush, hiddenFlushMs);
+    cancelWaiting = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  };
+
+  return {
+    ...newTranscript(""),
+    model: "",
+    draft: "",
+    draftImages: [],
+    parked: {},
+    open: (sessionId) => {
+      set((state) => {
+        if (state.sessionId === sessionId) return state;
+        const { [sessionId]: restored, ...others } = state.parked;
+        const leaving: Composing = {
+          model: state.model,
+          draft: state.draft,
+          draftImages: state.draftImages,
+        };
+        const empty =
+          leaving.model === "" && leaving.draft === "" && leaving.draftImages.length === 0;
+        return {
+          ...newTranscript(sessionId),
+          ...(restored ?? noComposing),
+          parked:
+            state.sessionId === "" || empty ? others : { ...others, [state.sessionId]: leaving },
+        };
+      });
+    },
+    edit: (draft) => {
+      set({ draft });
+    },
+    editImages: (draftImages) => {
+      set({ draftImages });
+    },
+    rewound: () => {
+      set((state) => ({
+        ...newTranscript(state.sessionId),
+        revision: state.revision + 1,
         model: state.model,
         draft: state.draft,
         draftImages: state.draftImages,
-      };
-      const empty =
-        leaving.model === "" && leaving.draft === "" && leaving.draftImages.length === 0;
-      return {
-        ...newTranscript(sessionId),
-        ...(restored ?? noComposing),
-        parked:
-          state.sessionId === "" || empty ? others : { ...others, [state.sessionId]: leaving },
-      };
-    });
-  },
-  edit: (draft) => {
-    set({ draft });
-  },
-  editImages: (draftImages) => {
-    set({ draftImages });
-  },
-  rewound: () => {
-    set((state) => ({
-      ...newTranscript(state.sessionId),
-      revision: state.revision + 1,
-      model: state.model,
-      draft: state.draft,
-      draftImages: state.draftImages,
-      needsReplay: true,
-    }));
-  },
-  chooseModel: (model) => {
-    set({ model });
-  },
-  apply: (e) => {
-    set((state) => applyEvent(state, e));
-  },
-  addEntries: (sessionId, entries, completed) => {
-    set((state) =>
-      state.sessionId === sessionId ? applyEntries(state, entries, completed) : state,
-    );
-  },
-  setOutline: (sessionId, outline) => {
-    set((state) => (state.sessionId === sessionId ? applyOutline(state, outline) : state));
-  },
-  replayRequested: () => {
-    set({ needsReplay: false });
-  },
-  replayNeeded: () => {
-    set({ needsReplay: true });
-  },
-  dismissQuestion: (questionId) => {
-    set((state) => ({ questions: state.questions.filter((q) => q.id !== questionId) }));
-  },
-  dismissElicitation: (elicitationId) => {
-    set((state) => ({
-      elicitations: state.elicitations.filter((x) => x.id !== elicitationId),
-    }));
-  },
-}));
+        needsReplay: true,
+      }));
+    },
+    chooseModel: (model) => {
+      set({ model });
+    },
+    apply: (e) => {
+      if (batchedTypes.has(e.type)) {
+        wait(e);
+        return;
+      }
+      set((state) => applyEvent(state, e));
+    },
+    flush,
+    addEntries: (sessionId, entries, completed) => {
+      set((state) =>
+        state.sessionId === sessionId ? applyEntries(state, entries, completed) : state,
+      );
+    },
+    setOutline: (sessionId, outline) => {
+      set((state) => (state.sessionId === sessionId ? applyOutline(state, outline) : state));
+    },
+    replayRequested: () => {
+      set({ needsReplay: false });
+    },
+    replayNeeded: () => {
+      set({ needsReplay: true });
+    },
+    dismissQuestion: (questionId) => {
+      set((state) => ({ questions: state.questions.filter((q) => q.id !== questionId) }));
+    },
+    dismissElicitation: (elicitationId) => {
+      set((state) => ({
+        elicitations: state.elicitations.filter((x) => x.id !== elicitationId),
+      }));
+    },
+  };
+});

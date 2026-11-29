@@ -63,22 +63,11 @@ const entryColumns = `id, session_id, parent_id, seq, kind, payload, created_at,
 // and ignored on input, and so is ID, which gets a fresh value; Kind, Payload
 // Channel, and RunID are the caller's.
 func (s *Store) AppendEntry(ctx context.Context, sessionID string, e Entry) (Entry, error) {
-	e.ID = ""
-	var out Entry
-	err := s.tx(ctx, func(q querier) error {
-		head, err := lockSessionHead(ctx, q, sessionID)
-		if err != nil {
-			return err
-		}
-		if out, err = insertEntry(ctx, q, sessionID, head, e); err != nil {
-			return err
-		}
-		return setHead(ctx, q, sessionID, out.ID)
-	})
+	added, err := s.appendChain(ctx, sessionID, e)
 	if err != nil {
 		return Entry{}, wrap("append entry to session "+sessionID, err)
 	}
-	return out, nil
+	return added[0], nil
 }
 
 // AppendEntryOnce appends e with the id e.ID gives it, unless an entry with
@@ -119,21 +108,72 @@ func (s *Store) AppendEntryOnce(ctx context.Context, sessionID string, e Entry) 
 
 // AppendEntries appends entries under one lock and commits them together.
 func (s *Store) AppendEntries(ctx context.Context, sessionID string, entries ...Entry) error {
-	return s.tx(ctx, func(q querier) error {
-		head, err := lockSessionHead(ctx, q, sessionID)
+	if _, err := s.appendChain(ctx, sessionID, entries...); err != nil {
+		return wrap("append entries to session "+sessionID, err)
+	}
+	return nil
+}
+
+// appendChain appends entries one after another at the session's head and
+// moves the head to the last, in one round trip: the statements go to the
+// server together and run as one transaction, in this order, each reading what
+// the one before it wrote. The first takes the session row lock, which is what
+// makes max(seq) + 1 and the head read by the inserts safe against another
+// writer; the lock is held until the batch commits.
+func (s *Store) appendChain(ctx context.Context, sessionID string, entries ...Entry) ([]Entry, error) {
+	const (
+		lock = `SELECT 1 FROM sessions WHERE id = $1 FOR UPDATE`
+		// A null parent means the session's head, read after the lock.
+		insert = `INSERT INTO session_entries (id, session_id, parent_id, seq, kind, payload, channel, run_id)
+			VALUES ($1, $2, coalesce($3::text, (SELECT head_entry_id FROM sessions WHERE id = $2)),
+				(SELECT coalesce(max(seq), 0) + 1 FROM session_entries WHERE session_id = $2),
+				$4, $5, $6, $7)
+			RETURNING ` + entryColumns
+		move = `UPDATE sessions SET head_entry_id = coalesce($2::text, head_entry_id), updated_at = now() WHERE id = $1`
+	)
+	var batch pgx.Batch
+	batch.Queue(lock, sessionID)
+	var head, parent string
+	for _, e := range entries {
+		head = NewID()
+		payload := e.Payload
+		if len(payload) == 0 {
+			payload = json.RawMessage(`{}`)
+		}
+		batch.Queue(insert, head, sessionID, nullable(parent), e.Kind, []byte(payload), e.Channel, nullable(e.RunID))
+		parent = head
+	}
+	batch.Queue(move, sessionID, nullable(head))
+
+	results := s.pool.SendBatch(ctx, &batch)
+	added, err := readChain(results, len(entries))
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return added, nil
+}
+
+// readChain reads the results of the statements appendChain sent, in order.
+func readChain(results pgx.BatchResults, n int) ([]Entry, error) {
+	var locked int
+	if err := results.QueryRow().Scan(&locked); err != nil {
+		return nil, err
+	}
+	added := make([]Entry, 0, n)
+	for range n {
+		e, err := scanEntry(results.QueryRow())
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for _, entry := range entries {
-			entry.ID = ""
-			added, err := insertEntry(ctx, q, sessionID, head, entry)
-			if err != nil {
-				return err
-			}
-			head = added.ID
-		}
-		return setHead(ctx, q, sessionID, head)
-	})
+		added = append(added, e)
+	}
+	if _, err := results.Exec(); err != nil {
+		return nil, err
+	}
+	return added, nil
 }
 
 // SetSessionHead points a session's head at one of its own entries, which is
@@ -197,10 +237,16 @@ func (s *Store) SessionPath(ctx context.Context, sessionID string) ([]Entry, err
 	if err != nil {
 		return nil, err
 	}
+	return s.PathToHead(ctx, sess)
+}
+
+// PathToHead is SessionPath for a caller that has read the session already: it
+// returns the entries from sess's root down to the head the row names.
+func (s *Store) PathToHead(ctx context.Context, sess Session) ([]Entry, error) {
 	if sess.HeadEntryID == "" {
 		return nil, nil
 	}
-	return s.queryEntries(ctx, "read path of session "+sessionID, pathQuery, sess.HeadEntryID)
+	return s.queryEntries(ctx, "read path of session "+sess.ID, pathQuery, sess.HeadEntryID)
 }
 
 // pathQuery walks parent pointers up from one entry and returns the branch it

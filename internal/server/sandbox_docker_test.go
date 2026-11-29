@@ -139,7 +139,7 @@ func TestSavingTheSandboxSettingsConfinesTheHomeContainer(t *testing.T) {
 
 	// Clearing the settings goes back to the defaults.
 	decodeBody[settingsWire](t, request(t, a.Server, "PUT", "/api/settings", map[string]any{"sandbox_limits": nil, "sandbox_egress": nil}), 200)
-	reset := computer.Confinement{Limits: computer.Limits{PIDs: 4096}, Proxied: true}
+	reset := computer.Confinement{Limits: computer.Limits{CPUs: 2, MemoryBytes: 4096 << 20, PIDs: 4096}, Proxied: true}
 	if confined := a.host.confinements(home.ID); confined[len(confined)-1] != reset {
 		t.Errorf("last confinement = %+v, want the defaults %+v", confined[len(confined)-1], reset)
 	}

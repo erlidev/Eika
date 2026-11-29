@@ -104,6 +104,7 @@ func PrefixAcrossCompaction(nonce string) Scenario {
 					Store:            stored,
 					Recorder:         records,
 					Counter:          c,
+					ExactCounting:    true,
 					Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 					Compaction:       agent.CompactionSettings{KeepRecentTokens: 150},
 				}), nil

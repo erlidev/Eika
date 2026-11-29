@@ -33,11 +33,11 @@ type computerFleet struct {
 	// idle stops the running computers no run has used for a while.
 	idle *idleComputers
 
-	// startMu serializes computer use reservations, idle stops and starts
-	// for runs. homeMu makes EnsureHome take turns; where both are held,
-	// startMu comes first.
-	startMu sync.Mutex
-	homeMu  sync.Mutex
+	// locks serializes, per computer, use reservations, idle stops and
+	// starts for runs. homeMu makes EnsureHome take turns; where both are
+	// held, the computer's lock comes first.
+	locks  computerLocks
+	homeMu sync.Mutex
 	// proxyTokens caches each computer's egress proxy token, read from its
 	// container the first time the proxy is asked about it.
 	proxyTokens proxyTokens
@@ -50,15 +50,6 @@ func newComputerFleet(deps *Deps, log *slog.Logger, image string) *computerFleet
 	f := &computerFleet{deps: deps, log: log, image: image}
 	f.idle = newIdleComputers(f)
 	return f
-}
-
-// serialize runs fn while no computer is being started or stopped for a run,
-// which is what makes a run's claim on its computer and an idle stop of that
-// computer agree on who came first.
-func (f *computerFleet) serialize(fn func()) {
-	f.startMu.Lock()
-	defer f.startMu.Unlock()
-	fn()
 }
 
 // reconcileComputers brings the recorded states of the computers in line with

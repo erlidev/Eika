@@ -37,7 +37,7 @@ func (s *Server) recoverMemory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	w := memory.NewWriter(&memoryFiles{fresh: func(ctx context.Context) (memory.Files, error) { return s.memory.repository(ctx) }, log: s.log, cur: r}, s.deps.Store)
+	w := memory.NewWriter(&memoryFiles{fresh: func(ctx context.Context) (memory.Files, error) { return s.memory.repository(ctx) }, lease: s.memory.lease, log: s.log, cur: r}, s.deps.Store)
 	w.SetScreen(s.screenMemoryFile)
 	w.SetOnChange(s.publishMemoryChange)
 	rep, err := w.Reconcile(ctx)
@@ -47,6 +47,9 @@ func (s *Server) recoverMemory(ctx context.Context) error {
 	s.log.Info("memory reconciled", "reindexed", rep.Reindexed, "committed", rep.Committed,
 		"restored", rep.Restored, "removed", rep.Removed, "held_pending", rep.Held, "invalid", rep.Invalid)
 	s.memory.writer.Store(w)
+	// A guard that was already up when Eika started raises no change to react
+	// to, so the memories left pending by an earlier outage are looked at now.
+	s.rescreen.trigger()
 	return nil
 }
 
@@ -55,15 +58,43 @@ func (s *Server) recoverMemory(ctx context.Context) error {
 // or refused check, or no gate leaves it pending (the writer never raises a
 // state), so the edit is held for the user rather than dropped from disk.
 func (s *Server) screenMemoryFile(ctx context.Context, f memory.File) (string, error) {
-	checker, ok := s.gate.(sentry.MemoryChecker)
-	if !ok {
+	v, err := s.checkMemory(ctx, sentry.MemoryCandidate{Name: f.Name, Description: f.Description, Body: f.Body})
+	if errors.Is(err, errNoMemory) {
 		return "pending", nil
 	}
-	v, err := checker.CheckMemory(ctx, sentry.MemoryCandidate{Name: f.Name, Description: f.Description, Body: f.Body})
-	if err != nil || v.Decision != sentry.MemoryActive {
+	if err != nil || v.State() != "active" {
 		return "pending", err
 	}
 	return "active", nil
+}
+
+// checkMemory is Sentry's write check, which the server's gate supplies when
+// it can. It is the one place that asks the gate for it.
+func (s *Server) checkMemory(ctx context.Context, c sentry.MemoryCandidate) (sentry.MemoryVerdict, error) {
+	if checker, ok := s.gate.(sentry.MemoryChecker); ok {
+		return checker.CheckMemory(ctx, c)
+	}
+	return sentry.MemoryVerdict{}, errNoMemory
+}
+
+// checkUserMemory checks text the user wrote or accepts. A credential is a 400
+// and a required screen that is unavailable is a 503, both with nothing
+// changed; any other verdict is returned, always active, with what the screen
+// found for the caller to keep as information.
+func (s *Server) checkUserMemory(ctx context.Context, c sentry.MemoryCandidate) (sentry.MemoryVerdict, error) {
+	c.Authored = true
+	v, err := s.checkMemory(ctx, c)
+	if err != nil {
+		return v, errMemoryBusy("memory cannot be saved right now")
+	}
+	switch v.Decision {
+	case sentry.MemoryActive:
+		return v, nil
+	case sentry.MemoryDeny:
+		return v, invalidf("%s", v.Refusal())
+	default: // reject, and anything unknown
+		return v, errMemoryBusy("memory cannot be saved right now: screening is required and unavailable")
+	}
 }
 
 // ReindexMemory rebuilds the whole memory index from the files in the running
@@ -164,9 +195,7 @@ type memoryCheck struct{ server func() *Server }
 
 func (m memoryCheck) CheckMemory(ctx context.Context, c sentry.MemoryCandidate) (sentry.MemoryVerdict, error) {
 	if s := m.server(); s != nil {
-		if checker, ok := s.gate.(sentry.MemoryChecker); ok {
-			return checker.CheckMemory(ctx, c)
-		}
+		return s.checkMemory(ctx, c)
 	}
 	return sentry.MemoryVerdict{}, errNoMemory
 }
@@ -177,9 +206,13 @@ func (m memoryCheck) CheckMemory(ctx context.Context, c sentry.MemoryCandidate) 
 // (its container removed, the host restarted), so a failure drops the cache,
 // ensures the computer again and tries once more. Every operation is safe to
 // repeat: a write replaces the file and a commit with nothing staged is a no-op.
+// Each operation holds a lease on the computer, which starts it if the idle
+// sweep stopped it.
 type memoryFiles struct {
 	// fresh ensures the computer and returns a repository for it as it is now.
 	fresh func(context.Context) (memory.Files, error)
+	// lease holds the computer for one operation; nil holds nothing.
+	lease func(context.Context) (func(), error)
 	log   *slog.Logger
 	mu    sync.Mutex
 	cur   memory.Files
@@ -214,6 +247,14 @@ func retryable(ctx context.Context, err error) bool {
 }
 
 func memoryFilesDo[T any](ctx context.Context, f *memoryFiles, op func(memory.Files) (T, error)) (T, error) {
+	if f.lease != nil {
+		release, err := f.lease(ctx)
+		if err != nil {
+			var none T
+			return none, err
+		}
+		defer release()
+	}
 	r := f.current()
 	v, err := op(r)
 	if !retryable(ctx, err) {

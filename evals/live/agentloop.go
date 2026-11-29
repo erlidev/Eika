@@ -99,6 +99,7 @@ func playLoop(ctx context.Context, t *Target, o loopOptions) ([]Call, []agent.Mo
 		PreserveThinking: true,
 		Recorder:         records,
 		Counter:          t.Counter,
+		ExactCounting:    true,
 		Logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Clock:            o.clock,
 	})

@@ -102,7 +102,7 @@ const modelCallSummary = `id, session_id, run_id, entry_id, model_id, model, NUL
 const modelCallColumns = `id, session_id, run_id, entry_id, model_id, model, sections, tools, ` + modelCallFields
 
 // RecordModelCall stores the record of one model call and returns it as
-// stored. An empty ID gets a fresh one. A run or an entry that is not the
+// stored, without the sections and tools, which the caller has. An empty ID gets a fresh one. A run or an entry that is not the
 // session's is ErrNotFound; a model that no longer exists is recorded by
 // name alone.
 func (s *Store) RecordModelCall(ctx context.Context, c ModelCall) (ModelCall, error) {
@@ -120,7 +120,7 @@ func (s *Store) RecordModelCall(ctx context.Context, c ModelCall) (ModelCall, er
 		WHERE EXISTS (SELECT 1 FROM runs WHERE id = $3 AND session_id = $2)
 			AND ($4::text IS NULL OR EXISTS (
 				SELECT 1 FROM session_entries WHERE id = $4 AND session_id = $2))
-		RETURNING ` + modelCallColumns
+		RETURNING ` + modelCallSummary
 	out, err := scanModelCall(s.pool.QueryRow(ctx, q, c.ID, c.SessionID, c.RunID, nullable(c.EntryID),
 		c.ModelID, c.Model, jsonArray(c.Sections), jsonArray(c.Tools), jsonObject(c.Parameters),
 		c.MessageTokens, c.PromptTokens, c.CompletionTokens, c.TotalTokens, c.CachedTokens,

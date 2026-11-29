@@ -138,6 +138,8 @@ type callRecorder struct {
 	endpoint string
 }
 
+var _ agent.HeadRecorder = callRecorder{}
+
 // predictedTokens is the size a prediction stated, nil for a call that was
 // not predicted, whose prediction is the zero value.
 func predictedTokens(p provider.Prediction) *int {
@@ -156,12 +158,17 @@ func positive(n int) *int {
 	return &n
 }
 
-// Record stores one model call. The conversation it sent ended at the
-// session's head, which is the newest entry the run stored.
+// Head is the session's newest entry, which the conversation of the model call
+// that has just finished ended at.
+func (c callRecorder) Head(ctx context.Context, sessionID string) (string, error) {
+	return c.store.SessionHead(ctx, sessionID)
+}
+
+// Record stores one model call, whose conversation ended at call.EntryID.
 func (c callRecorder) Record(ctx context.Context, call agent.ModelCall) error {
-	sess, err := c.store.Session(ctx, call.SessionID)
-	if err != nil {
-		return err
+	var agentName string
+	if d := c.config.definition; d != nil {
+		agentName = d.Name
 	}
 	sections, err := json.Marshal(call.Context.Sections)
 	if err != nil {
@@ -182,7 +189,7 @@ func (c callRecorder) Record(ctx context.Context, call agent.ModelCall) error {
 	_, err = c.store.RecordModelCall(ctx, store.ModelCall{
 		SessionID:     call.SessionID,
 		RunID:         c.run.runID(),
-		EntryID:       sess.HeadEntryID,
+		EntryID:       call.EntryID,
 		ModelID:       c.config.model.ID,
 		Model:         c.config.model.Name,
 		Sections:      sections,
@@ -205,7 +212,7 @@ func (c callRecorder) Record(ctx context.Context, call agent.ModelCall) error {
 		QueueMS:               queueMS(call.Queue),
 		Slot:                  slotOf(call.Queue),
 		Class:                 call.Queue.Class,
-		Agent:                 sess.Agent,
+		Agent:                 agentName,
 		Priority:              call.Queue.Priority,
 		PrefillMS:             prefillMS(call.Timings),
 		DecodeMS:              decodeMS(call.Timings),

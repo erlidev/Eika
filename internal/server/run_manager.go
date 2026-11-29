@@ -329,9 +329,9 @@ func (r *runs) claim(ctx context.Context, sess store.Session, work job) (*active
 		parent = ctx
 	}
 	runCtx, cancel := context.WithCancel(parent)
-	var active *activeRun
-	var err error
-	r.server.fleet.serialize(func() { active, err = r.reserve(sess.ID, sess.ComputerID, work, cancel) })
+	unlock := r.server.fleet.locks.lock(sess.ComputerID)
+	active, err := r.reserve(sess.ID, sess.ComputerID, work, cancel)
+	unlock()
 	if err != nil {
 		cancel()
 		return nil, nil, err
@@ -404,39 +404,48 @@ func (r *runs) assemble(ctx context.Context, active *activeRun, sess store.Sessi
 	if err != nil {
 		return builtRun{}, err
 	}
-	var ex executor.Executor
-	var checkpoint checkpointer
-	if s.usesComputer(sess) {
-		if ex, err = s.fleet.runExecutor(ctx, sess.ComputerID); err != nil {
-			return builtRun{}, err
-		}
-		if (sess.Kind == store.SessionSubagent || sess.Kind == store.SessionRoutine) && sess.ProjectID != "" {
-			if ex, err = s.projectWorkdir(ctx, sess.ProjectID, ex); err != nil {
-				return builtRun{}, err
-			}
-			checkpoint = s.projectCheckpointer(sess, ex)
-		}
+	sessionStore := session.NewStore(s.tree)
+	if home {
+		sessionStore.SetChannel("web")
+	}
+	// Starting the computer, building the provider and loading the session
+	// do not depend on each other, and each can take a while: they run
+	// together. Their errors are taken in the order the steps would have run
+	// one after another, so a run fails with the same error as before.
+	var (
+		wg         sync.WaitGroup
+		ex         executor.Executor
+		checkpoint checkpointer
+		ep         endpoint
+		loaded     *agent.Session
+		exErr      error
+		epErr      error
+		loadErr    error
+	)
+	wg.Go(func() { ex, checkpoint, exErr = r.computerFor(ctx, sess) })
+	wg.Go(func() { ep, epErr = s.endpointFor(ctx, cfg) })
+	wg.Go(func() { loaded, loadErr = sessionStore.Load(ctx, sessionID) })
+	wg.Wait()
+	if exErr != nil {
+		return builtRun{}, exErr
 	}
 	if len(work.message.Images) > 0 && !cfg.model.ImageInput {
 		return builtRun{}, noImageInput(cfg.model.Name)
 	}
-	ep, err := s.endpointFor(ctx, cfg)
-	if err != nil {
-		return builtRun{}, err
+	if epErr != nil {
+		return builtRun{}, epErr
 	}
 	cfg = cfg.withProbe(ep.row)
 	// The counter keeps what it learned from run to run; its routes, which
 	// carry the key, are attached until this run ends, whichever way.
 	counted, releaseRoutes := r.counters.forRun(sessionID, ep, cfg.model)
 	active.releaseCounter = releaseRoutes
-	sessionStore := session.NewStore(s.tree)
 	var runStore agent.Store = sessionStore
 	if work.wakeupID != "" {
 		runStore = &wakeupStore{Store: runStore, db: s.deps.Store, id: work.wakeupID, channel: sess.Kind == store.SessionHome}
 	}
 	var takeNotices func() []agent.Notice
 	if home {
-		sessionStore.SetChannel("web")
 		runStore = noticeStore{Store: runStore, notices: s.notices, notifyReply: work.notify}
 		takeNotices = func() []agent.Notice {
 			// Memory changes since the snapshot ride with this message.
@@ -444,9 +453,8 @@ func (r *runs) assemble(ctx context.Context, active *activeRun, sess store.Sessi
 			return s.notices.take(sessionID)
 		}
 	}
-	loaded, err := sessionStore.Load(ctx, sessionID)
-	if err != nil {
-		return builtRun{}, err
+	if loadErr != nil {
+		return builtRun{}, loadErr
 	}
 	if err := s.ensurePreamble(ctx, sess, loaded, cfg, counted); err != nil {
 		return builtRun{}, err
@@ -502,6 +510,27 @@ func (r *runs) assemble(ctx context.Context, active *activeRun, sess store.Sessi
 	}
 	return builtRun{cfg: cfg, agent: ag, loaded: loaded, rank: rank, checkpoint: checkpoint}, nil
 
+}
+
+// computerFor returns the executor a session's run acts through, and the
+// checkpointer of the project tree it works in. A session that uses no
+// computer gets neither.
+func (r *runs) computerFor(ctx context.Context, sess store.Session) (executor.Executor, checkpointer, error) {
+	s := r.server
+	if !s.usesComputer(sess) {
+		return nil, nil, nil
+	}
+	ex, err := s.fleet.runExecutor(ctx, sess.ComputerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if (sess.Kind == store.SessionSubagent || sess.Kind == store.SessionRoutine) && sess.ProjectID != "" {
+		if ex, err = s.projectWorkdir(ctx, sess.ProjectID, ex); err != nil {
+			return nil, nil, err
+		}
+		return ex, s.projectCheckpointer(sess, ex), nil
+	}
+	return ex, nil, nil
 }
 
 // reserve claims a session for a run that is about to start. Claiming under
