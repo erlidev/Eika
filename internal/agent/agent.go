@@ -29,19 +29,32 @@ const (
 	terminalWriteTimeout = 30 * time.Second
 )
 
-// Options configure an Agent. Executor, Emitter, Store, and Logger default to
-// something harmless, so the zero value runs a model-only agent.
-type Options struct {
-	// Channel names the source of user messages in a home conversation.
-	Channel string
+// Refresh is what the loop asks its owner to bring up to date: the notices a
+// message carries, the message itself just before it is delivered, and the
+// session's snapshot when it is compacted. Every field is optional.
+type Refresh struct {
 	// Notices hands the next user-side message the notices its <context>
 	// block delivers, and takes them from whoever holds them: each notice is
 	// handed out once. It is asked once per message, when the message is
 	// first sent. Nil means no notices.
 	Notices func() []Notice
-	// RefreshMessage updates only the Context of an unstored message just before
+	// Message updates only the Context of an unstored message just before
 	// it is delivered. It must be safe to call again. Nil leaves it unchanged.
-	RefreshMessage func(provider.Message) provider.Message
+	Message func(provider.Message) provider.Message
+	// Snapshot builds the session's replacement snapshot, asks record for
+	// the compaction measured against it, stores the two together, and
+	// returns the snapshot, which the run goes on with. Nil stores the
+	// compaction alone, through Store.
+	Snapshot func(ctx context.Context, sessionID string, record func(Snapshot) Compaction) (Snapshot, error)
+}
+
+// Options configure an Agent. Executor, Emitter, Store, and Logger default to
+// something harmless, so the zero value runs a model-only agent.
+type Options struct {
+	// Channel names the source of user messages in a home conversation.
+	Channel string
+	// Refresh holds what the loop asks its owner to bring up to date.
+	Refresh Refresh
 	// Model overrides the provider's configured model name.
 	Model string
 	// ContextWindow bounds the input and requested output of one model call.
@@ -90,11 +103,6 @@ type Options struct {
 	Emitter event.Emitter
 	// Store persists every message. Nil keeps them in the conversation only.
 	Store Store
-	// RefreshSnapshot builds the session's replacement snapshot, asks
-	// record for the compaction measured against it, stores the two
-	// together, and returns the snapshot, which the run goes on with. Nil
-	// stores the compaction alone, through Store.
-	RefreshSnapshot func(ctx context.Context, sessionID string, record func(Snapshot) Compaction) (Snapshot, error)
 	// Logger receives one line per finished or failed turn.
 	Logger *slog.Logger
 	// Recorder is told about every model call that returned a response. Nil
@@ -322,8 +330,8 @@ func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.
 	texts := make([]string, 0, len(msgs))
 	var images []provider.Image
 	for i, m := range msgs {
-		if a.opts.RefreshMessage != nil {
-			m = a.opts.RefreshMessage(m)
+		if a.opts.Refresh.Message != nil {
+			m = a.opts.Refresh.Message(m)
 			msgs[i] = m
 		}
 		addPending(m)
@@ -372,8 +380,8 @@ func (a *Agent) turn(ctx context.Context, s *Session, g *guard, msgs []provider.
 			return errRunLimit
 		}
 		for _, m := range a.drainSteering() {
-			if a.opts.RefreshMessage != nil {
-				m = a.opts.RefreshMessage(m)
+			if a.opts.Refresh.Message != nil {
+				m = a.opts.Refresh.Message(m)
 			}
 			addPending(m)
 			steered = append(steered, m)

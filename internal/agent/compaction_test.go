@@ -332,11 +332,11 @@ func TestConcurrentMessagesDuringPreambleRefresh(t *testing.T) {
 	done := make(chan struct{})
 	a := agent.New(p, nil, agent.Options{
 		Compaction: agent.CompactionSettings{KeepRecentTokens: 150},
-		RefreshSnapshot: func(_ context.Context, _ string, _ func(agent.Snapshot) agent.Compaction) (agent.Snapshot, error) {
+		Refresh: agent.Refresh{Snapshot: func(_ context.Context, _ string, _ func(agent.Snapshot) agent.Compaction) (agent.Snapshot, error) {
 			close(started)
 			<-ready
 			return agent.Snapshot{Preamble: "Time zone\nUTC\n\nLocale\nen"}, nil
-		},
+		}},
 	})
 	go func() {
 		defer close(done)

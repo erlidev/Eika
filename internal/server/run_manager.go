@@ -464,15 +464,17 @@ func (r *runs) assemble(ctx context.Context, active *activeRun, sess store.Sessi
 	// The run uses the tools pinned by the agent snapshot.
 	rank := inference.NewRank(work.priority)
 	ag := s.newAgent(ep.client, sess, cfg, ex, nil, agent.Options{
-		Run:             active.runID,
-		RefreshSnapshot: refresh,
-		Location:        agent.PreambleLocation(loaded.Preamble),
-		Notices:         takeNotices,
-		RefreshMessage: func(m provider.Message) provider.Message {
-			if home {
-				return s.notices.refresh(sessionID, m)
-			}
-			return m
+		Run:      active.runID,
+		Location: agent.PreambleLocation(loaded.Preamble),
+		Refresh: agent.Refresh{
+			Snapshot: refresh,
+			Notices:  takeNotices,
+			Message: func(m provider.Message) provider.Message {
+				if home {
+					return s.notices.refresh(sessionID, m)
+				}
+				return m
+			},
 		},
 		Emitter:    s.deps.Bus,
 		Store:      runStore,

@@ -115,7 +115,7 @@ func TestTheNextUserMessageCarriesTheNoticesAndListsThem(t *testing.T) {
 		{ID: "n1", Text: "plumber (worker) reported: Found one\n\nFollow-ups:\n- book Bob"},
 		{ID: "n2", Text: "flights (researcher) reported: Tuesday"},
 	}}
-	f := newFixtureWith(t, agent.Options{Clock: clock.Now, Channel: "web", Notices: box.take},
+	f := newFixtureWith(t, agent.Options{Clock: clock.Now, Channel: "web", Refresh: agent.Refresh{Notices: box.take}},
 		[]providertest.Step{providertest.Text("noted"), providertest.Text("hello")})
 	if err := f.agent.Run(t.Context(), f.session, provider.UserMessage("hi")); err != nil {
 		t.Fatalf("Run: %v", err)

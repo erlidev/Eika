@@ -82,8 +82,8 @@ func (a *Agent) stamp(m provider.Message) provider.Message {
 	if a.opts.Channel != "" {
 		fields = append(fields, contextField{name: "channel", value: a.opts.Channel})
 	}
-	if a.opts.Notices != nil {
-		for _, n := range a.opts.Notices() {
+	if a.opts.Refresh.Notices != nil {
+		for _, n := range a.opts.Refresh.Notices() {
 			fields = append(fields, contextField{name: "notice", value: n.Text})
 			m.Notices = append(m.Notices, n.ID)
 		}

@@ -398,10 +398,10 @@ func (a *Agent) compact(ctx context.Context, s *Session, runID string, prompt []
 	}
 	record.Summary = summary
 	next := append(Compacted(msgs[:stored], record), msgs[stored:]...)
-	if a.opts.RefreshSnapshot != nil {
+	if a.opts.Refresh.Snapshot != nil {
 		// The context after is the replacement snapshot's, whose preamble,
 		// prompt and tools may differ in size from the ones before.
-		snap, err := a.opts.RefreshSnapshot(ctx, s.ID, func(snap Snapshot) Compaction {
+		snap, err := a.opts.Refresh.Snapshot(ctx, s.ID, func(snap Snapshot) Compaction {
 			record.TokensAfter = a.predict(ctx, a.snapshotBase(snap).WithMessages(next)).Tokens
 			return record
 		})

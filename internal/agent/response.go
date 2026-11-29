@@ -129,13 +129,13 @@ func (a *Agent) call(ctx context.Context, s *Session, runID string, gen *generat
 		q := a.newQueued(pred.Tokens, sent)
 		resp, err := a.retrying(ctx, s, runID, true, func() (response, error) {
 			return a.stream(ctx, s, runID, sent.Request(), gen, q, func(req provider.Request) provider.Request {
-				if a.opts.RefreshMessage == nil || *pendingMark < 0 {
+				if a.opts.Refresh.Message == nil || *pendingMark < 0 {
 					return req
 				}
 				messages := s.Conversation.Messages()
 				changed := false
 				for i := *pendingMark; i < len(messages); i++ {
-					refreshed := a.opts.RefreshMessage(messages[i])
+					refreshed := a.opts.Refresh.Message(messages[i])
 					if refreshed.Context != messages[i].Context {
 						changed = true
 						messages[i] = refreshed

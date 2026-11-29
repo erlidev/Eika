@@ -141,13 +141,13 @@ func TestCompactionSwapsInTheRefreshedPromptAndTools(t *testing.T) {
 		BasePrompt:    &oldPrompt,
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Compaction:    agent.CompactionSettings{Auto: true, KeepRecentShare: 0.25},
-		RefreshSnapshot: func(_ context.Context, _ string, record func(agent.Snapshot) agent.Compaction) (agent.Snapshot, error) {
+		Refresh: agent.Refresh{Snapshot: func(_ context.Context, _ string, record func(agent.Snapshot) agent.Compaction) (agent.Snapshot, error) {
 			snap := agent.Snapshot{Preamble: "Time zone\nUTC", Prompt: &newPrompt, Tools: tools("fresh")}
 			if err := st.AppendCompaction(context.Background(), "s1", "", record(snap)); err != nil {
 				return agent.Snapshot{}, err
 			}
 			return snap, nil
-		},
+		}},
 	})
 	s := sessionOf(history(10, 1000))
 	s.Preamble = "Time zone\nUTC"
