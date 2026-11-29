@@ -5,14 +5,8 @@ import (
 	"fmt"
 
 	"github.com/erlidev/eika/internal/store"
+	"github.com/erlidev/eika/internal/wait"
 )
-
-type pendingQuestion struct {
-	id     string
-	done   <-chan struct{}
-	answer chan string
-	accept func(string) error
-}
 
 // Ask parks the active child with reason until Message supplies an accepted
 // answer or ctx ends. Notify runs after the question can take an answer,
@@ -27,52 +21,36 @@ func (s *Service) Ask(ctx context.Context, id, questionID, reason string, accept
 	s.mu.Lock()
 	child, err := s.store.Session(ctx, id)
 	active := s.active[id]
-	if err == nil && (active == nil || active.cancelled || active.question != nil || ctx.Err() != nil) {
+	if err == nil && (active == nil || active.cancelled || active.question != "" || ctx.Err() != nil) {
 		err = fmt.Errorf("subagent has no active run available for a question")
+	}
+	var pending *wait.Wait[struct{}, string]
+	if err == nil {
+		pending, err = s.questions.Register(ctx, questionID, struct{}{}, accept)
 	}
 	if err == nil {
 		child, err = s.state(ctx, child, store.SessionWaiting, reason)
+		if err != nil {
+			pending.Close()
+		}
 	}
 	if err != nil {
 		s.mu.Unlock()
 		return "", err
 	}
-	pending := &pendingQuestion{id: questionID, done: ctx.Done(), answer: make(chan string, 1), accept: accept}
-	active.question = pending
+	active.question = questionID
 	s.mu.Unlock()
 	defer func() {
+		pending.Close()
 		s.mu.Lock()
-		if active.question == pending {
-			active.question = nil
+		if active.question == questionID {
+			active.question = ""
 		}
 		s.mu.Unlock()
 	}()
 	notify(ctx, child)
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case answer := <-pending.answer:
-		return answer, nil
-	}
+	return pending.Wait()
 }
 
 // PendingQuestion reports whether the question is still waiting for an answer.
-func (s *Service) PendingQuestion(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, active := range s.active {
-		if !active.cancelled && active.question != nil && active.question.id == id && active.question.live() {
-			return true
-		}
-	}
-	return false
-}
-
-func (q *pendingQuestion) live() bool {
-	select {
-	case <-q.done:
-		return false
-	default:
-		return true
-	}
-}
+func (s *Service) PendingQuestion(id string) bool { return s.questions.Has(id) }

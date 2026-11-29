@@ -125,19 +125,21 @@ func (t askUserTool) Call(ctx context.Context, c tool.CallContext, raw json.RawM
 	if t.questions == nil {
 		return tool.Errorf("ask_user: nobody is listening for questions in this session"), nil
 	}
-	pending := t.questions.ask(asked)
-	defer t.questions.forget(asked.ID)
+	pending, err := t.questions.ask(ctx, asked)
+	if err != nil {
+		return tool.Result{}, fmt.Errorf("ask user: %w", err)
+	}
+	defer pending.Close()
 
 	if c.Emit != nil {
 		c.Emit.Emit(ctx, e)
 	}
 
-	select {
-	case answer := <-pending.answer:
-		return tool.Text(answer), nil
-	case <-ctx.Done():
-		return tool.Result{}, fmt.Errorf("ask user: %w", ctx.Err())
+	answer, err := pending.Wait()
+	if err != nil {
+		return tool.Result{}, fmt.Errorf("ask user: %w", err)
 	}
+	return tool.Text(answer), nil
 }
 
 func decodeQuestion(raw json.RawMessage) (askUserArgs, error) {

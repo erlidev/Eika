@@ -3410,3 +3410,31 @@ refuses while a run is active. There is no run-now endpoint in this phase.
   assistant entry that made the call (`Store.ToolCallNames`), not from the result's
   text, which a tool such as `bash` could shape to look screened; an unknown tool
   or an id two different tools used is screened.
+
+## One broker for human waits
+
+- **Three waits, one mechanism.** `ask_user`, a subagent's question to Eika and an
+  MCP elicitation each blocked a run on a person with their own map, mutex, channel
+  and answer check. They are now waits on `wait.Broker[Q, A]` (`internal/wait`): a
+  caller registers under an id, announces the wait its own way (event, notice),
+  blocks on it, and `Close`s it; the answerer calls `Answer`. `builtin.Questions` and
+  `mcp.Elicitations` stay as thin typed wrappers so callers, sentinel errors
+  (`ErrNoQuestion`, `ErrBadAnswer`, `ErrNoElicitation`, ...) and the HTTP API are
+  unchanged; `subagent.Service` holds a broker of its own. Wire types and events are
+  untouched. Each caller keeps its own broker rather than sharing one, because an
+  id names a wait of one kind and each kind has its own answer type and endpoint.
+- **`internal/wait` imports nothing of the module**, like `inference`, so `tool`,
+  `mcp` and `subagent` can all use it without a cycle.
+- **How a wait ends without an answer is one function.** `Broker.Policy` maps what
+  is asked to `Terms`: a `Timeout` and an `OnTimeout` result. Today no broker sets a
+  policy, so every wait lasts until it is answered or its run ends, as before. A
+  future "no answer: assume and continue" or an autonomous mode is a policy set where
+  the broker is built. A run that is cancelled always gets the context's error,
+  whatever the policy says.
+- **A wait whose run ended takes no answer.** `Answer` and `Pending` ignore a wait
+  whose context is done, which was a race the subagent path guarded by hand
+  (`live()`) and the other two did not.
+- **Not a wait: routine approval and tripwire holds.** A routine awaiting approval is
+  a stored `approved_at` that the scheduler reads, and a tripwire hold (`sentry/hold.go`)
+  makes the gate deny some actions of a run that carries on. Neither blocks a
+  goroutine on an answer, so neither uses the broker.

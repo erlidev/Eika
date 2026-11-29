@@ -53,6 +53,7 @@ egress proxy are network calls and run in the harness.
 | `session` | Session tree: append, head, branch, outline; `session.Store` records runs |
 | `search` | Failover chain, quotas, cache; backends in `web`, `wikipedia`, `arxiv`, `github`; `fetch` reads a URL; `filter` is the JS filter |
 | `mcp` | MCP client, transports, pool, elicitation; `mcp/oauth` authorization; `mcptest` fakes |
+| `wait` | The one broker for runs that wait on a person: `Broker[Q, A]` registers a wait under an id, `Answer` delivers (with the wait's own check, and `AnswerThen` for a step before delivery), `Pending` and `Has` list, `Close` forgets. A `Policy` sets each wait's timeout and its result when nobody answers; the zero policy waits for the answer or the run's end. Used by `ask_user` (`builtin.Questions`), subagent questions (`subagent.Service`) and MCP elicitations (`mcp.Elicitations`). Imports nothing of the module |
 | `web/` | The frontend |
 
 Health: `GET /healthz` (container check) and `GET /api/healthz` (frontend)
@@ -888,7 +889,7 @@ runs.begin -> mcp.Pool.Tools(ctx, computer)
 
   Tokens refresh a minute before expiry and after a 401; `insufficient_scope`
   steps up with the union of scopes; signing out revokes both tokens.
-- **Elicitation**: `mcp.Elicitations` registers the request, emits
+- **Elicitation**: `mcp.Elicitations` registers the request as a `wait` (below), emits
   `mcp.elicitation`, and waits for `POST /api/elicitations/{id}/answer`.
   Server stderr and log notifications go to a 200-line per-server log.
 
@@ -1318,9 +1319,9 @@ pages with `web_fetch`, not `curl`, so that what it reads is screened.
 ### Subagent questions
 
 A subagent's `ask_user` calls the server's question relay instead of registering
-with the legacy `Questions` broker. `subagent.Service.Ask` sets the child to
-`waiting`, with the question id, question and JSON-encoded choices as its reason, and registers a buffered
-answer channel under the lifecycle lock. It then emits `question.asked` for
+with the `Questions` broker. `subagent.Service.Ask` sets the child to
+`waiting`, with the question id, question and JSON-encoded choices as its reason, and registers a `wait`
+under the lifecycle lock. It then emits `question.asked` for
 read-only watchers and posts a home notice through the notice writer below.
 The notice id derives from the child, run and call ids, so write retries add
 no second notice. Idle home starts a background turn. Eika can answer with
@@ -1332,7 +1333,7 @@ pending. The same check applies to queued messages and notice write retries.
 `Message` accepts an answer only if its question id matches the current wait.
 A missing or stale id cannot answer a different question or start new work.
 It validates the answer against the choices, sets `running` with no
-waiting reason and delivers one answer under the same lock as cancel. A bad
+waiting reason and delivers one answer (`wait.Broker.AnswerThen`) under the same lock as cancel. A bad
 answer or failed state write leaves the question waiting. The original tool
 call continues; no new run or user message is added to the child. Waiting
 retains the execution reservation, but holds no inference lease: leases cover

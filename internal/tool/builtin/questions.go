@@ -1,13 +1,14 @@
 package builtin
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
-	"sync"
 	"time"
+
+	"github.com/erlidev/eika/internal/wait"
 )
 
 // ErrNoQuestion reports that no run is waiting for an answer to the given
@@ -18,18 +19,16 @@ var ErrNoQuestion = errors.New("question not found")
 // text for a question that only offers options.
 var ErrBadAnswer = errors.New("invalid answer")
 
-// Questions holds the questions runs are waiting on. The ask_user tool
-// registers one and blocks; the server answers it from an HTTP request. One
-// broker is shared by every run: a question id names a question anywhere.
+// Questions holds the questions runs are waiting on, as one wait.Broker. The
+// ask_user tool registers one and blocks; the server answers it from an HTTP
+// request. One broker is shared by every run: a question id names a question
+// anywhere.
 type Questions struct {
-	mu      sync.Mutex
-	pending map[string]*question
+	waits wait.Broker[Question, string]
 }
 
 // NewQuestions returns an empty broker.
-func NewQuestions() *Questions {
-	return &Questions{pending: make(map[string]*question)}
-}
+func NewQuestions() *Questions { return &Questions{} }
 
 // Question is one unanswered question, as the API reports it.
 type Question struct {
@@ -43,63 +42,23 @@ type Question struct {
 	AskedAt       time.Time `json:"asked_at"`
 }
 
-// question is a pending question and the channel its answer arrives on.
-type question struct {
-	Question
-	answer chan string
-}
-
 // Answer delivers the answer to a waiting question. It reports ErrNoQuestion
 // when nothing is waiting and ErrBadAnswer when the question does not accept
 // this answer.
-// A rejected answer must leave the map as it found it: taking the question
-// out and putting it back would resurrect one whose run ended in between, and
-// nothing would ever take it out again.
 func (q *Questions) Answer(id, answer string) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	pending, ok := q.pending[id]
-	if !ok {
+	err := q.waits.Answer(id, answer)
+	if errors.Is(err, wait.ErrNotWaiting) {
 		return fmt.Errorf("answer question %s: %w", id, ErrNoQuestion)
 	}
-	if err := pending.ValidateAnswer(answer); err != nil {
-		return err
-	}
-	delete(q.pending, id)
-	// The channel is buffered and the question is out of the map, so exactly
-	// one answer is delivered and no answerer ever blocks.
-	pending.answer <- answer
-	return nil
+	return err
 }
 
 // Pending returns the questions waiting for an answer, oldest first.
-func (q *Questions) Pending() []Question {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	out := make([]Question, 0, len(q.pending))
-	for _, p := range q.pending {
-		out = append(out, p.Question)
-	}
-	slices.SortFunc(out, func(a, b Question) int { return a.AskedAt.Compare(b.AskedAt) })
-	return out
-}
+func (q *Questions) Pending() []Question { return q.waits.Pending() }
 
-// ask registers a question and returns it with the channel its answer
-// arrives on.
-func (q *Questions) ask(asked Question) *question {
-	pending := &question{Question: asked, answer: make(chan string, 1)}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.pending[asked.ID] = pending
-	return pending
-}
-
-// forget drops a question nobody will answer any more, which is what an
-// aborted run leaves behind.
-func (q *Questions) forget(id string) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	delete(q.pending, id)
+// ask registers a question; the caller announces it and waits on the result.
+func (q *Questions) ask(ctx context.Context, asked Question) (*wait.Wait[Question, string], error) {
+	return q.waits.Register(ctx, asked.ID, asked, asked.ValidateAnswer)
 }
 
 // ValidateAnswer reports whether the question takes this answer.
