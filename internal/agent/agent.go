@@ -107,6 +107,10 @@ type Options struct {
 	// own that estimates by bytes, the way an endpoint with no tokenizer is
 	// counted.
 	Counter *counter.Counter
+	// ExactCounting sizes every model call by the counter's exact count, where
+	// the default takes the estimate while a request is far from a limit. The
+	// evals that check the counter set it.
+	ExactCounting bool
 	// CountTimeout bounds the token counting around one model call. Zero means
 	// ten seconds. A call whose prediction does not finish in time is sent with
 	// the counter's estimate.

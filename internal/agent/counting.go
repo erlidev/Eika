@@ -64,6 +64,9 @@ const estimateErrorWeight = 3
 // compaction triggers where it would have and no request is sent that the
 // endpoint will refuse.
 func (a *Agent) predictCall(ctx context.Context, c Context) provider.Prediction {
+	if a.opts.ExactCounting {
+		return a.predict(ctx, c)
+	}
 	est := a.counter.Estimate(c.Request())
 	if a.comfortablyBelowLimit(est.Tokens, c.Parameters.Sampling.MaxOutput) {
 		return est

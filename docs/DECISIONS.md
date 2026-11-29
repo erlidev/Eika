@@ -1494,7 +1494,7 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
   before the first measurement the estimate is bytes over four, which is a third
   short on JSON or code. Above it the exact count is taken as before, so
   compaction triggers where the exact count puts it and `fit` lowers max output
-  from the exact size. A call with no window has no limit and is always
+  from the exact size. `Options.ExactCounting` takes the exact count every time, for the evals that check the counter. A call with no window has no limit and is always
   estimated. The second prediction, made when the final delivery check refreshes
   a message while the call holds its lease, is the estimate alone: the call was
   sized before, and the prediction only feeds the measurement. Compaction's own
