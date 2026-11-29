@@ -94,7 +94,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			if err := s.writeEvent(ctx, conn, e); err != nil {
+			data, err := s.encoded.encode(e)
+			if err != nil {
+				s.log.Error("encode event for the stream", "type", e.Type, "error", err)
+				continue
+			}
+			if err := writeFrame(ctx, conn, data); err != nil {
 				return
 			}
 		}
@@ -132,16 +137,60 @@ func (s *Server) readRequests(ctx context.Context, conn *websocket.Conn, sub *ev
 	}
 }
 
-// writeEvent sends one event to the client.
-func (s *Server) writeEvent(ctx context.Context, conn *websocket.Conn, e event.Event) error {
-	data, err := json.Marshal(e)
-	if err != nil {
-		s.log.Error("encode event for the stream", "type", e.Type, "error", err)
-		return nil
-	}
+// writeFrame sends one encoded event to the client.
+func writeFrame(ctx context.Context, conn *websocket.Conn, data []byte) error {
 	writeCtx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 	return conn.Write(writeCtx, websocket.MessageText, data)
+}
+
+// encodedEvents shares one encoding of an event among the connections it goes
+// to. Every subscriber of a topic is handed the same event, so the first
+// connection to write it encodes it and the others find the bytes here. It
+// keeps only the last few events: connections write an event within moments
+// of each other, and the cache must not keep a stream's history alive.
+type encodedEvents struct {
+	mu     sync.Mutex
+	recent [encodedEventsKept]encodedEvent
+	next   int
+}
+
+// encodedEventsKept is how many recent events encodedEvents remembers.
+const encodedEventsKept = 8
+
+type encodedEvent struct {
+	event event.Event
+	data  []byte
+}
+
+// encode returns the JSON of e, from the cache when an identical event was
+// encoded a moment ago. Two events are identical when they share their type,
+// topic, time and payload bytes: the payload is the same array, which the
+// cached copy keeps alive, so it cannot have been reused for another event.
+func (c *encodedEvents) encode(e event.Event) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, r := range c.recent {
+		if r.data != nil && sameEvent(r.event, e) {
+			return r.data, nil
+		}
+	}
+	data, err := json.Marshal(e)
+	if err != nil {
+		return nil, err
+	}
+	c.recent[c.next] = encodedEvent{event: e, data: data}
+	c.next = (c.next + 1) % len(c.recent)
+	return data, nil
+}
+
+// sameEvent reports whether a and b are the one event handed to two
+// subscribers.
+func sameEvent(a, b event.Event) bool {
+	if a.Type != b.Type || a.Topic != b.Topic || !a.Time.Equal(b.Time) || len(a.Payload) != len(b.Payload) {
+		return false
+	}
+	return len(a.Payload) == 0 || &a.Payload[0] == &b.Payload[0]
 }
 
 // replayFrom replays the entries of a session that follow one entry, which is
@@ -193,7 +242,12 @@ func (s *Server) replaySession(ctx context.Context, conn *websocket.Conn, sessio
 		if err != nil {
 			return err
 		}
-		if err := s.writeEvent(ctx, conn, replayed); err != nil {
+		data, err := json.Marshal(replayed)
+		if err != nil {
+			s.log.Error("encode event for the stream", "type", replayed.Type, "error", err)
+			continue
+		}
+		if err := writeFrame(ctx, conn, data); err != nil {
 			return err
 		}
 	}

@@ -165,6 +165,9 @@ type Server struct {
 	skillsID atomic.Pointer[string]
 	startMu  sync.Mutex
 
+	// encoded shares each streamed event's encoding among the connections.
+	encoded encodedEvents
+
 	// loginMu makes sign-in attempts take turns, which bounds how fast a
 	// password can be guessed without locking its owner out.
 	loginMu sync.Mutex
