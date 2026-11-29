@@ -798,6 +798,63 @@ labelled session's `web_fetch` and `bash`. Design: `design/sentry.md`.
   separate message beside the result (a notice the model might read as the
   user's).
 
+### Parallel read-only tool calls
+
+- **Consecutive read-only calls of one reply run together, up to four.** A
+  reply that asks for several calls used to run them one at a time, each waiting
+  for its gate decision, its tool and its database write. The loop now splits
+  the reply at every call whose tool is side-effecting (`tool.SideEffecting`:
+  anything not declared `ReadOnly`) and runs each run of two or more read-only
+  calls concurrently. A side-effecting call runs alone and is a barrier: it
+  starts after everything before it has finished and nothing after it starts
+  before it has. An unknown tool counts as side-effecting. `Decide` still runs
+  for every call, inside the call, as before.
+- **Results are stored in call order, as soon as their turn comes.** The
+  conversation and the session entries read as they did when the calls ran one
+  at a time, so the prefix the server caches does not change with how fast a
+  tool happened to be (see "Prefix stability"). Result `N` is stored when calls
+  `1..N` have finished, while later ones may still run. `tool.call` and
+  `tool.result` events are emitted as each call starts and ends, so they can
+  interleave; a client keys them by `call_id`. The repeated-call warning counts in
+  call order, before any call starts.
+- **A failure or a cancel answers every call exactly once.** The first call that
+  fails to run or to store ends the reply: the other calls of the run are
+  cancelled, those that already finished keep their result, and each that did
+  not is answered as abandoned (`abandonToolCalls`), as in a serial run.
+- **Rejected:** a bound above four (the sandbox and the gate are shared by
+  every run, and a reply rarely asks for more than a handful of reads);
+  reordering side-effecting calls past reads that follow them (a read after a
+  write may depend on it); storing a run's results in one transaction (it would
+  hold the earliest result back until the slowest call is done, and the
+  `agent.Store` wrappers each act per message).
+
+### Hot-path writes
+
+- **A model call is recorded behind the run.** `agent.record` asks a
+  `HeadRecorder` for the session's head entry in the run's own goroutine, since
+  it moves when the reply is stored, and hands the rest (counting the
+  reasoning, encoding the sections and tools, the insert) to a goroutine
+  chained after the previous record. `Run` waits for the chain before it
+  returns, so a normal end loses nothing; a process that dies mid-run can lose
+  the record of its last calls, which are for inspection only. The record no
+  longer reads the session row: the agent name comes from the run's definition
+  and the head from a one-column read. `RecordModelCall` returns the row
+  without its large documents. Rejected: tracking the head in the session
+  store (a snapshot refresh and the wake-up path write entries it cannot see);
+  storing sections and tools once per change (a schema change for a saving
+  nobody asked for).
+- **An entry is appended in one round trip.** `AppendEntry` and `AppendEntries`
+  send the row lock, the inserts and the head update as one pgx batch, which
+  the server runs as one transaction in that order, so `max(seq) + 1` and the
+  head are read after the lock exactly as before. Rejected: a single CTE
+  statement (its `max(seq)` subquery uses the statement's snapshot, taken before
+  the lock wait, so two writers could pick the same number). Parallel tool
+  results are stored one entry at a time, as each becomes next in call order.
+- **A session loads with one read of its row.** `session.Store.Load` passes the
+  row to `Store.PathToHead` instead of reading it again.
+- **Tool schemas and their sizes are built once per registry** for an agent,
+  not for every request.
+
 ### The stall timeout
 
 - **An attempt that receives no bytes for as long as it is allowed is aborted
@@ -1427,6 +1484,36 @@ verified against `/slots` while a call ran, on b11942). Current behavior is in
 - **A summary of drift is the sum of absolute drift.** Errors in opposite
   directions must not cancel to a clean report. A scenario fails on drift in any
   prediction called exact.
+- **The loop takes the estimate until a request nears a limit.** Before every
+  model call `Predict` could cost an `/apply-template`, boundary checks and
+  `/tokenize` round trips, since the conversation has grown since the last
+  exact count. `agent.predictCall` now asks `Estimate` first, which extends the
+  last measured request by the bytes added at the bytes per token learned, and
+  keeps it while the estimate grown by a margin stays under both the point where
+  compaction starts (the window less the reserve; the window when compaction is
+  off) and the window with the request's max output. The margin is 40% of the
+  estimate, or three times the running error of estimates when that is larger:
+  before the first measurement the estimate is bytes over four, which is a third
+  short on JSON or code. Above it the exact count is taken as before, so
+  compaction triggers where the exact count puts it and `fit` lowers max output
+  from the exact size. `Options.ExactCounting` takes the exact count every time, for the evals that check the counter. A call with no window has no limit and is always
+  estimated. The second prediction, made when the final delivery check refreshes
+  a message while the call holds its lease, is the estimate alone: the call was
+  sized before, and the prediction only feeds the measurement. Compaction's own
+  before and after counts stay exact. An endpoint that counts text only learns
+  its template weights from the text it tokenises when it observes a call, which
+  moves that work after the call but does not remove it. Rejected: a fixed
+  fraction of the window (a window of a million tokens would never be counted
+  exactly before the point that matters); trusting the estimate always (a late
+  compaction costs an overflow error and a retry); counting off the critical path
+  (the next call needs the anchor the measurement sets).
+- **`Estimate` does not wait for the network.** `Counter` serialises the calls
+  that talk to the endpoint (`Predict`, `Peek`, `Observe`, `Seed`, `CountText`)
+  on a channel of one, which a caller leaves when its context ends, and releases
+  its state lock while a request is in flight. `Estimate` and `EstimateError`
+  take the state lock alone, so a context preview or a memory count that holds
+  the endpoint's turn no longer holds back the run's estimate. The counter is
+  per session, so runs of other sessions never waited.
 - **Cost, measured on the bench at about 20k tokens (a prompt of 20,389
   tokens).** `/apply-template` takes 8 ms and `/tokenize` of the whole prompt 23 ms
   over the SSH forward, so a count with no cache is about 31 ms. With the cache a

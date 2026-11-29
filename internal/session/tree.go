@@ -52,6 +52,11 @@ func (t *Tree) Path(ctx context.Context, sessionID string) ([]store.Entry, error
 	return t.store.SessionPath(ctx, sessionID)
 }
 
+// PathTo is Path for a session whose row the caller has read already.
+func (t *Tree) PathTo(ctx context.Context, sess store.Session) ([]store.Entry, error) {
+	return t.store.PathToHead(ctx, sess)
+}
+
 // SetHead moves the head to one of the session's own entries. Appending after
 // that branches the tree in place: the entries that used to follow stay where
 // they are, on a branch of their own.

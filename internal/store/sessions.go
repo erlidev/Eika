@@ -124,6 +124,17 @@ func (s *Store) Session(ctx context.Context, id string) (Session, error) {
 	return sess, nil
 }
 
+// SessionHead returns the id of a session's head entry, empty for a session
+// with no entries. It is the cheap read of what Session returns in full.
+func (s *Store) SessionHead(ctx context.Context, id string) (string, error) {
+	var head *string
+	err := s.pool.QueryRow(ctx, `SELECT head_entry_id FROM sessions WHERE id = $1`, id).Scan(&head)
+	if err != nil {
+		return "", wrap("read head of session "+id, err)
+	}
+	return text(head), nil
+}
+
 // Sessions returns the sessions of one computer, oldest first. An empty
 // computerID returns every session, chats included.
 func (s *Store) Sessions(ctx context.Context, computerID string) ([]Session, error) {
