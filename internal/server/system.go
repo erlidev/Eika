@@ -49,7 +49,7 @@ type imageStatus struct {
 // much of it the user has set up.
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	body := systemResponse{SandboxImage: imageStatus{Name: s.sandboxImage(ctx)}}
+	body := systemResponse{SandboxImage: imageStatus{Name: s.fleet.sandboxImage(ctx)}}
 
 	checkCtx, cancel := context.WithTimeout(ctx, systemCheckTimeout)
 	present, err := s.deps.Computers.HasImage(checkCtx, body.SandboxImage.Name)

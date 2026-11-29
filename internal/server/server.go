@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/erlidev/eika/internal/computer"
@@ -19,7 +18,6 @@ import (
 	"github.com/erlidev/eika/internal/executor"
 	"github.com/erlidev/eika/internal/executor/sandbox"
 	"github.com/erlidev/eika/internal/mcp"
-	"github.com/erlidev/eika/internal/memory"
 	"github.com/erlidev/eika/internal/provider"
 	"github.com/erlidev/eika/internal/schedule"
 	"github.com/erlidev/eika/internal/search"
@@ -28,7 +26,6 @@ import (
 	"github.com/erlidev/eika/internal/sentry"
 	"github.com/erlidev/eika/internal/sentry/screen"
 	"github.com/erlidev/eika/internal/session"
-	"github.com/erlidev/eika/internal/skill"
 	"github.com/erlidev/eika/internal/store"
 	"github.com/erlidev/eika/internal/subagent"
 	"github.com/erlidev/eika/internal/tool"
@@ -133,37 +130,21 @@ type Server struct {
 	// notices delivers subagent reports to the home session.
 	notices       *notices
 	notifications *notifications
-	// idle stops the running computers no run has used for a while.
-	idle *idleComputers
+	// fleet runs the computers: the home computer and the rows' lifecycle.
+	fleet *computerFleet
+	// memory and skills are the private computers that hold the memory
+	// repository and the skills volume, and what each publishes once
+	// recovered.
+	memory *memoryHost
+	skills *skillsHost
 	// inference is the queue every model call of the server waits in.
 	inference *inferencePools
-
-	// homeMu makes EnsureHome take turns. startMu serializes computer use
-	// reservations, idle stops and starts for runs.
-	homeMu sync.Mutex
-	// memoryMu makes EnsureMemory take turns.
-	memoryMu sync.Mutex
-	// memoryID caches the recorded id of the memory computer once known.
-	memoryID atomic.Pointer[string]
-	// memoryWriter is set once the memory index has been reconciled.
-	memoryWriter atomic.Pointer[memory.Writer]
-	// skillInstaller is set once the skills rows have been reconciled.
-	skillInstaller atomic.Pointer[skill.Installer]
-	// skillsMu makes EnsureSkillsInstaller take turns; skillsID caches the
-	// recorded id of the skills installer once known.
-	skillsMu sync.Mutex
-	skillsID atomic.Pointer[string]
-	startMu  sync.Mutex
 
 	// encoded shares each streamed event's encoding among the connections.
 	encoded encodedEvents
 
 	// passwords makes sign-in attempts take turns.
 	passwords passwordWork
-
-	// proxyTokens caches each computer's egress proxy token, read from its
-	// container the first time the proxy is asked about it.
-	proxyTokens proxyTokens
 
 	// gate decides every tool call of every agent loop, the home session's
 	// and the subagents' alike; newAgent hands it to each.
@@ -217,6 +198,12 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 	s.runs = newRuns(s)
 	s.notices = newNotices(s)
 	s.notifications = newNotifications(s)
+	s.fleet = newComputerFleet(&s.deps, log, cfg.SandboxImage)
+	s.fleet.runs, s.fleet.notifications = s.runs, s.notifications
+	if deps.Store != nil {
+		s.memory, s.skills = newMemoryHost(s.fleet), newSkillsHost(s.fleet)
+		s.fleet.memory, s.fleet.skills = s.memory, s.skills
+	}
 	if deps.Store != nil {
 		// Subagents outlive the home turn that started them, so their runs
 		// are bounded by the server, not by a request.
@@ -227,7 +214,6 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 			Events: deps.Bus, Log: log,
 		})
 	}
-	s.idle = newIdleComputers(s)
 	s.routes()
 	return s
 }
@@ -271,10 +257,10 @@ func (s *Server) Run(ctx context.Context) error {
 			wg.Go(func() { s.probeProviders(watchCtx) })
 		}
 		if s.deps.Computers != nil {
-			wg.Go(func() { s.idle.watch(watchCtx) })
-			wg.Go(func() { s.keepHome(watchCtx, firstHomeRetry) })
-			wg.Go(func() { s.keepMemory(watchCtx, firstHomeRetry) })
-			wg.Go(func() { s.keepSkillsInstaller(watchCtx, firstHomeRetry) })
+			wg.Go(func() { s.fleet.idle.watch(watchCtx) })
+			wg.Go(func() { s.fleet.keepHome(watchCtx, firstHomeRetry) })
+			wg.Go(func() { keepTrying(watchCtx, s.log, "memory computer", firstHomeRetry, s.RecoverMemory) })
+			wg.Go(func() { keepTrying(watchCtx, s.log, "skills installer", firstHomeRetry, s.recoverSkills) })
 		}
 		// The sweep stops before Close, whose runs it would otherwise race.
 		defer wg.Wait()
@@ -310,79 +296,7 @@ func (s *Server) Reconcile(ctx context.Context) error {
 	if err := s.reconcileSessions(ctx); err != nil {
 		return err
 	}
-	return s.reconcileComputers(ctx)
-}
-
-func (s *Server) reconcileComputers(ctx context.Context) error {
-	if s.deps.Computers == nil {
-		return nil
-	}
-	if !s.deps.Computers.EgressControl() {
-		s.log.Warn("computer egress is uncontrolled; computers have direct network routes")
-	}
-	recorded, err := s.deps.Store.Computers(ctx)
-	if err != nil {
-		return err
-	}
-	type observedComputer struct {
-		state       computer.State
-		containerID string
-	}
-	observed := make(map[string]observedComputer, len(recorded))
-	var reconcileErr error
-	for _, w := range recorded {
-		host, err := s.deps.Computers.Inspect(ctx, w.ID)
-		if err == nil {
-			if host.State == computer.StateRunning {
-				if err := s.deps.Computers.Confine(ctx, &host, s.confinement(w.Sandbox)); err != nil {
-					s.log.Error("confine computer; stopping it", "computer_id", w.ID, "error", err)
-					s.notifications.send("A computer could not be confined; Eika is stopping it")
-					if stopErr := s.deps.Computers.Stop(ctx, &host); stopErr != nil {
-						s.log.Error("stop unconfined computer", "computer_id", w.ID, "error", stopErr)
-						reconcileErr = errors.Join(reconcileErr, fmt.Errorf("stop unconfined computer %s: %w", w.ID, stopErr))
-						continue
-					}
-				}
-			}
-			observed[w.ID] = observedComputer{state: host.State, containerID: host.ContainerID}
-			continue
-		}
-		if errors.Is(err, computer.ErrNoComputer) {
-			observed[w.ID] = observedComputer{state: computer.StateGone}
-			continue
-		}
-		reconcileErr = errors.Join(reconcileErr, fmt.Errorf("reconcile computer %s: %w", w.ID, err))
-	}
-	for _, w := range recorded {
-		actual, ok := observed[w.ID]
-		if !ok {
-			continue
-		}
-		state := string(actual.state)
-		if state == w.State {
-			continue
-		}
-		if err := s.deps.Store.SetComputerState(ctx, w.ID, state, actual.containerID); err != nil {
-			return err
-		}
-		s.computerState(ctx, w.ID, state)
-		s.log.Info("computer state reconciled", "computer_id", w.ID, "was", w.State, "state", state)
-	}
-	return reconcileErr
-}
-
-// computerState reports a computer lifecycle transition to the clients
-// watching that computer.
-func (s *Server) computerState(ctx context.Context, computerID, state string) {
-	e, err := event.New(event.TypeComputerState, event.ComputerTopic(computerID), event.ComputerState{
-		ComputerID: computerID,
-		State:      state,
-	})
-	if err != nil {
-		s.log.Error("encode computer state event", "computer_id", computerID, "error", err)
-		return
-	}
-	s.deps.Bus.Emit(ctx, e)
+	return s.fleet.reconcileComputers(ctx)
 }
 
 // Serve listens on addr and serves h until ctx is cancelled, then drains

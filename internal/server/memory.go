@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"sync"
-	"time"
 
 	"github.com/erlidev/eika/internal/computer"
 	"github.com/erlidev/eika/internal/config"
@@ -31,103 +30,14 @@ const (
 	memoryRoot = "/var/lib/eika/memory"
 )
 
-// EnsureMemory makes the memory computer exist and run, and the repository in
-// it initialised. Calling it again changes nothing. A host that cannot give a
-// computer an internal network cannot give it no way out either, so it
-// returns computer.ErrNoEgressControl rather than run one with a route out.
-func (s *Server) EnsureMemory(ctx context.Context) error {
-	s.memoryMu.Lock()
-	defer s.memoryMu.Unlock()
-
-	id, err := s.deps.Store.EnsureMemoryComputerID(ctx)
-	if err != nil {
-		return err
-	}
-	s.memoryID.Store(&id)
-	host, err := s.deps.Computers.Inspect(ctx, id)
-	switch {
-	case err == nil:
-	case errors.Is(err, computer.ErrNoComputer):
-		if host, err = s.deps.Computers.Create(ctx, computer.Spec{
-			ID:    id,
-			Image: s.sandboxImage(ctx),
-			Root:  memoryRoot,
-			Role:  memoryRole,
-			Confinement: computer.Confinement{
-				Limits:  computer.Limits{CPUs: 1, MemoryBytes: 256 << 20, PIDs: 256},
-				Proxied: true,
-			},
-		}); err != nil {
-			return fmt.Errorf("create the memory computer: %w", err)
-		}
-		s.forgetEgress(id)
-		s.log.Info("memory computer created")
-	default:
-		return err
-	}
-	if host.State != computer.StateRunning {
-		if err := s.deps.Computers.Start(ctx, &host); err != nil {
-			return fmt.Errorf("start the memory computer: %w", err)
-		}
-	}
-	ex, err := s.deps.Computers.Executor(host)
-	if err != nil {
-		return err
-	}
-	if err := repo.NewRepository(ex).Init(ctx); err != nil {
-		return fmt.Errorf("initialise the memory repository: %w", err)
-	}
-	return nil
-}
-
-// isMemoryComputer is whether id is the private memory computer's. It reads
-// the store once, and only a recorded id can match, so a lookup never records one.
-func (s *Server) isMemoryComputer(ctx context.Context, id string) bool {
-	if known := s.memoryID.Load(); known != nil {
-		return *known == id
-	}
-	rec, err := s.deps.Store.MemoryComputerID(ctx)
-	if err != nil {
-		return false
-	}
-	s.memoryID.Store(&rec)
-	return rec == id
-}
-
-// MemoryRepository returns the memory repository, starting the memory
-// computer if it is stopped. It is for Core's memory writer alone.
-func (s *Server) MemoryRepository(ctx context.Context) (*repo.Repository, error) {
-	if err := s.EnsureMemory(ctx); err != nil {
-		return nil, err
-	}
-	id, err := s.deps.Store.MemoryComputerID(ctx)
-	if err != nil {
-		return nil, err
-	}
-	host, err := s.deps.Computers.Inspect(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	ex, err := s.deps.Computers.Executor(host)
-	if err != nil {
-		return nil, err
-	}
-	return repo.NewRepository(ex), nil
-}
-
-// MemoryWriter returns Core's memory writer, or nil until recovery has
-// finished. Nothing may serve or write memory before then: the index can be
-// behind the files after a crash, and files can have been edited outside Eika.
-func (s *Server) MemoryWriter() *memory.Writer { return s.memoryWriter.Load() }
-
 // recoverMemory reconciles the memory index and repository, then publishes
 // the writer. It is the only place the writer is made available.
 func (s *Server) recoverMemory(ctx context.Context) error {
-	r, err := s.MemoryRepository(ctx)
+	r, err := s.memory.repository(ctx)
 	if err != nil {
 		return err
 	}
-	w := memory.NewWriter(&memoryFiles{fresh: func(ctx context.Context) (memory.Files, error) { return s.MemoryRepository(ctx) }, log: s.log, cur: r}, s.deps.Store)
+	w := memory.NewWriter(&memoryFiles{fresh: func(ctx context.Context) (memory.Files, error) { return s.memory.repository(ctx) }, log: s.log, cur: r}, s.deps.Store)
 	w.SetScreen(s.screenMemoryFile)
 	w.SetOnChange(s.publishMemoryChange)
 	rep, err := w.Reconcile(ctx)
@@ -136,7 +46,7 @@ func (s *Server) recoverMemory(ctx context.Context) error {
 	}
 	s.log.Info("memory reconciled", "reindexed", rep.Reindexed, "committed", rep.Committed,
 		"restored", rep.Restored, "removed", rep.Removed, "held_pending", rep.Held, "invalid", rep.Invalid)
-	s.memoryWriter.Store(w)
+	s.memory.writer.Store(w)
 	return nil
 }
 
@@ -200,32 +110,6 @@ func ReindexMemoryFrom(ctx context.Context, cfg config.Config, log *slog.Logger,
 	return memory.NewWriter(repo.NewRepository(ex), st).Reindex(ctx)
 }
 
-// keepMemory ensures the memory computer and recovers its index, trying
-// again after delay and then after longer ones, until that works or ctx is
-// cancelled.
-func (s *Server) keepMemory(ctx context.Context, delay time.Duration) {
-	for {
-		err := s.EnsureMemory(ctx)
-		if err == nil {
-			err = s.recoverMemory(ctx)
-		}
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		if errors.Is(err, computer.ErrNoEgressControl) {
-			s.log.Warn("memory computer not started: it needs the internal sandbox network", "error", err)
-			return
-		}
-		s.log.Error("ensure memory computer", "error", err, "retry_in", delay.String())
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
-		delay = min(delay*2, longestHomeRetry)
-	}
-}
-
 var errNoMemory = errors.New("memory is not available yet")
 
 // memoryService gives the memory tools the server's writer. The tools are
@@ -236,7 +120,7 @@ func (m memoryService) writer() (*memory.Writer, error) {
 	// Nil until recovery has finished, so a tool never serves or writes
 	// before the index and the files agree.
 	if s := m.server(); s != nil {
-		if w := s.MemoryWriter(); w != nil {
+		if w := s.memory.current(); w != nil {
 			return w, nil
 		}
 	}
@@ -377,7 +261,7 @@ func (f *memoryFiles) Restore(ctx context.Context, name string) (bool, error) {
 // RecoverMemory ensures the memory computer and reconciles its index, then
 // publishes the writer, as keepMemory does at startup without the retries.
 func (s *Server) RecoverMemory(ctx context.Context) error {
-	if err := s.EnsureMemory(ctx); err != nil {
+	if err := s.memory.ensure(ctx); err != nil {
 		return err
 	}
 	return s.recoverMemory(ctx)

@@ -133,7 +133,7 @@ func (s *Server) handleRestoreRun(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, notFoundf("run %s has no checkpoint to restore to", run.ID))
 		return
 	}
-	ex, err := s.runExecutor(ctx, start.ComputerID)
+	ex, err := s.fleet.runExecutor(ctx, start.ComputerID)
 	if err != nil {
 		s.fail(w, r, err)
 		return

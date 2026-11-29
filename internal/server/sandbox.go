@@ -67,23 +67,23 @@ type sandboxDefaults struct {
 // sends it: the computer's token, mode, and allowlist. A computer is known
 // by its proxy token, which lives in its container's configuration, so the
 // first request of each computer reads it from there.
-func (s *Server) EgressPolicy(ctx context.Context, id string) (egress.Policy, error) {
-	if s.isMemoryComputer(ctx, id) || s.isSkillsInstaller(ctx, id) {
+func (f *computerFleet) EgressPolicy(ctx context.Context, id string) (egress.Policy, error) {
+	if f.memory.computer.is(ctx, id) || f.skills.computer.is(ctx, id) {
 		// The private computers have no row; they never reach out.
-		token, err := s.proxyToken(ctx, id)
+		token, err := f.proxyToken(ctx, id)
 		if err != nil {
 			return egress.Policy{}, err
 		}
 		return egress.Policy{Token: token, Mode: egress.ModeNone}, nil
 	}
-	cx, err := s.deps.Store.Computer(ctx, id)
+	cx, err := f.deps.Store.Computer(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return egress.Policy{}, egress.ErrUnknownComputer
 		}
 		return egress.Policy{}, err
 	}
-	token, err := s.proxyToken(ctx, id)
+	token, err := f.proxyToken(ctx, id)
 	if err != nil {
 		return egress.Policy{}, err
 	}
@@ -100,55 +100,55 @@ type proxyTokens struct {
 // proxyToken returns the token a computer presents to the egress proxy.
 // A container's proxy token never changes, so a token once read stays right
 // until the container is replaced, which forgetEgress is called for.
-func (s *Server) proxyToken(ctx context.Context, id string) (string, error) {
-	s.proxyTokens.mu.Lock()
-	token, ok := s.proxyTokens.byComputer[id]
-	s.proxyTokens.mu.Unlock()
+func (f *computerFleet) proxyToken(ctx context.Context, id string) (string, error) {
+	f.proxyTokens.mu.Lock()
+	token, ok := f.proxyTokens.byComputer[id]
+	f.proxyTokens.mu.Unlock()
 	if ok {
 		return token, nil
 	}
-	host, err := s.deps.Computers.Inspect(ctx, id)
+	host, err := f.deps.Computers.Inspect(ctx, id)
 	if err != nil {
 		if errors.Is(err, computer.ErrNoComputer) {
 			return "", egress.ErrUnknownComputer
 		}
 		return "", err
 	}
-	s.proxyTokens.mu.Lock()
-	defer s.proxyTokens.mu.Unlock()
-	if s.proxyTokens.byComputer == nil {
-		s.proxyTokens.byComputer = map[string]string{}
+	f.proxyTokens.mu.Lock()
+	defer f.proxyTokens.mu.Unlock()
+	if f.proxyTokens.byComputer == nil {
+		f.proxyTokens.byComputer = map[string]string{}
 	}
-	s.proxyTokens.byComputer[id] = host.ProxyToken
+	f.proxyTokens.byComputer[id] = host.ProxyToken
 	return host.ProxyToken, nil
 }
 
 // forgetEgress drops what the harness holds about a computer's network access
 // when its container is replaced or destroyed.
-func (s *Server) forgetEgress(id string) {
-	s.proxyTokens.mu.Lock()
-	delete(s.proxyTokens.byComputer, id)
-	s.proxyTokens.mu.Unlock()
-	if s.deps.Egress != nil {
-		s.deps.Egress.Forget(id)
+func (f *computerFleet) forgetEgress(id string) {
+	f.proxyTokens.mu.Lock()
+	delete(f.proxyTokens.byComputer, id)
+	f.proxyTokens.mu.Unlock()
+	if f.deps.Egress != nil {
+		f.deps.Egress.Forget(id)
 	}
 }
 
 // homeSandbox is the sandbox the home computer has: what the settings say,
 // or the harness's own defaults. The settings were checked when they were
 // written. A host without egress control gives computers direct routes.
-func (s *Server) homeSandbox(ctx context.Context) (store.ComputerSandbox, error) {
-	sandbox := fromBody(sandboxBody(s.sandboxDefaults(ctx)))
+func (f *computerFleet) homeSandbox(ctx context.Context) (store.ComputerSandbox, error) {
+	sandbox := fromBody(sandboxBody(f.sandboxDefaults(ctx)))
 	return sandbox, nil
 }
 
 // checkLimits validates limits against the Docker host's capacity. A host
 // that cannot be asked is not checked against: Docker refuses what it cannot
 // give when the limits are applied.
-func (s *Server) checkLimits(ctx context.Context, l limitsBody) error {
-	capacity, err := s.deps.Computers.Capacity(ctx)
+func (f *computerFleet) checkLimits(ctx context.Context, l limitsBody) error {
+	capacity, err := f.deps.Computers.Capacity(ctx)
 	if err != nil {
-		s.log.Warn("read docker host capacity", "error", err)
+		f.log.Warn("read docker host capacity", "error", err)
 		capacity = computer.Capacity{CPUs: math.MaxInt32, MemoryBytes: math.MaxInt64}
 	}
 	switch {
@@ -187,14 +187,14 @@ func checkEgress(e egressBody) ([]string, error) {
 
 // sandboxDefaults returns the limits and egress the home computer gets: the
 // settings' choice, or the harness's own.
-func (s *Server) sandboxDefaults(ctx context.Context) sandboxDefaults {
+func (f *computerFleet) sandboxDefaults(ctx context.Context) sandboxDefaults {
 	out := builtinSandboxDefaults()
 	var limits limitsBody
-	if readSetting(ctx, s.deps.Store, s.log, settingSandboxLimits, &limits) {
+	if readSetting(ctx, f.deps.Store, f.log, settingSandboxLimits, &limits) {
 		out.Limits = limits
 	}
 	var e egressBody
-	if readSetting(ctx, s.deps.Store, s.log, settingSandboxEgress, &e) {
+	if readSetting(ctx, f.deps.Store, f.log, settingSandboxEgress, &e) {
 		if allow, err := checkEgress(e); err == nil {
 			out.Egress = egressBody{Mode: e.Mode, Allow: allow}
 		}
@@ -216,14 +216,14 @@ func builtinSandboxDefaults() sandboxDefaults {
 }
 
 // confinement is what a computer's container is created and confined with.
-func (s *Server) confinement(sb store.ComputerSandbox) computer.Confinement {
+func (f *computerFleet) confinement(sb store.ComputerSandbox) computer.Confinement {
 	return computer.Confinement{
 		Limits: computer.Limits{
 			CPUs:        sb.CPUs,
 			MemoryBytes: sb.MemoryMB << 20,
 			PIDs:        sb.PIDs,
 		},
-		Proxied: s.deps.Computers.EgressControl(),
+		Proxied: f.deps.Computers.EgressControl(),
 	}
 }
 

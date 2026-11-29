@@ -34,18 +34,18 @@ const (
 // and one volume. A volume that outlived its container is reattached: the
 // files in it are the point of the computer. A failure leaves the row as it
 // was and the container, if it got that far, in place for the next call.
-func (s *Server) EnsureHome(ctx context.Context) error {
-	s.homeMu.Lock()
-	defer s.homeMu.Unlock()
+func (f *computerFleet) EnsureHome(ctx context.Context) error {
+	f.homeMu.Lock()
+	defer f.homeMu.Unlock()
 
-	sandbox, err := s.homeSandbox(ctx)
+	sandbox, err := f.homeSandbox(ctx)
 	if err != nil {
 		return fmt.Errorf("choose the home computer's sandbox: %w", err)
 	}
-	row, created, err := s.deps.Store.EnsureHomeComputer(ctx, store.Computer{
+	row, created, err := f.deps.Store.EnsureHomeComputer(ctx, store.Computer{
 		ID:      store.NewID(),
 		Name:    homeName,
-		Image:   s.sandboxImage(ctx),
+		Image:   f.sandboxImage(ctx),
 		State:   string(computer.StateCreating),
 		Sandbox: sandbox,
 	})
@@ -53,53 +53,53 @@ func (s *Server) EnsureHome(ctx context.Context) error {
 		return err
 	}
 	if created {
-		s.log.Info("home computer recorded", "computer_id", row.ID)
-		s.announceHome(ctx, row.ID, row.State)
+		f.log.Info("home computer recorded", "computer_id", row.ID)
+		f.announceHome(ctx, row.ID, row.State)
 	}
 
-	host, err := s.deps.Computers.Inspect(ctx, row.ID)
+	host, err := f.deps.Computers.Inspect(ctx, row.ID)
 	switch {
 	case err == nil:
 	case errors.Is(err, computer.ErrNoComputer):
-		if host, err = s.deps.Computers.Create(ctx, computer.Spec{
+		if host, err = f.deps.Computers.Create(ctx, computer.Spec{
 			ID:          row.ID,
 			Image:       row.Image,
-			Confinement: s.confinement(row.Sandbox),
-			ReadOnly:    s.skillsMounts(ctx),
+			Confinement: f.confinement(row.Sandbox),
+			ReadOnly:    f.skills.mounts(ctx),
 		}); err != nil {
 			return fmt.Errorf("create the home computer: %w", err)
 		}
 		// The new container has a proxy token of its own, and the harness
 		// may hold the old container's under this same id.
-		s.forgetEgress(row.ID)
-		s.log.Info("home computer created", "computer_id", row.ID)
+		f.forgetEgress(row.ID)
+		f.log.Info("home computer created", "computer_id", row.ID)
 	default:
 		return err
 	}
 
 	if host.State != computer.StateRunning {
-		startErr := s.startComputer(ctx, row, &host)
+		startErr := f.startComputer(ctx, row, &host)
 		// The container exists even if it would not start, and the row says
 		// so; the next call starts it.
 		if startErr != nil {
 			host.State = computer.StateStopped
 		}
-		if err := s.record(ctx, row.ID, host); err != nil {
+		if err := f.record(ctx, row.ID, host); err != nil {
 			return err
 		}
 		if startErr != nil {
 			return fmt.Errorf("start the home computer: %w", startErr)
 		}
-		s.idle.used(row.ID, time.Now())
+		f.idle.used(row.ID, time.Now())
 		return nil
 	}
 	// A computer that is already up, as one is after the harness restarts or
 	// on an install that predates the canary, gets it now rather than at its
 	// next start.
-	if err := s.deps.Computers.Refresh(ctx, host); err != nil {
+	if err := f.deps.Computers.Refresh(ctx, host); err != nil {
 		return fmt.Errorf("set the home computer's environment: %w", err)
 	}
-	return s.record(ctx, row.ID, host)
+	return f.record(ctx, row.ID, host)
 }
 
 // applyHomeSandbox makes the home computer follow the sandbox settings: it
@@ -114,39 +114,39 @@ func (s *Server) EnsureHome(ctx context.Context) error {
 // reads them when it records the row. While the row exists but the container
 // does not, the row alone is updated, and EnsureHome creates the container
 // from it.
-func (s *Server) applyHomeSandbox(ctx context.Context) error {
+func (f *computerFleet) applyHomeSandbox(ctx context.Context) error {
 	// The same order runExecutor takes them in.
-	s.startMu.Lock()
-	defer s.startMu.Unlock()
-	s.homeMu.Lock()
-	defer s.homeMu.Unlock()
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	f.homeMu.Lock()
+	defer f.homeMu.Unlock()
 
-	home, err := s.deps.Store.HomeComputer(ctx)
+	home, err := f.deps.Store.HomeComputer(ctx)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	sandbox, err := s.homeSandbox(ctx)
+	sandbox, err := f.homeSandbox(ctx)
 	if err != nil {
 		return err
 	}
-	if home, err = s.deps.Store.SetComputerSandbox(ctx, home.ID, sandbox); err != nil {
+	if home, err = f.deps.Store.SetComputerSandbox(ctx, home.ID, sandbox); err != nil {
 		return err
 	}
-	host, err := s.deps.Computers.Inspect(ctx, home.ID)
+	host, err := f.deps.Computers.Inspect(ctx, home.ID)
 	if errors.Is(err, computer.ErrNoComputer) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := s.deps.Computers.Confine(ctx, &host, s.confinement(sandbox)); err != nil {
+	if err := f.deps.Computers.Confine(ctx, &host, f.confinement(sandbox)); err != nil {
 		return err
 	}
-	s.computerState(ctx, home.ID, home.State)
-	s.log.Info("home computer sandbox set", "computer_id", home.ID, "cpus", sandbox.CPUs,
+	f.computerState(ctx, home.ID, home.State)
+	f.log.Info("home computer sandbox set", "computer_id", home.ID, "cpus", sandbox.CPUs,
 		"memory_mb", sandbox.MemoryMB, "pids", sandbox.PIDs, "egress", egressMode(sandbox))
 	return nil
 }
@@ -154,23 +154,23 @@ func (s *Server) applyHomeSandbox(ctx context.Context) error {
 // record writes the state a computer's container is in and announces it. The
 // home computer's is announced on the global topic too: a client learns that
 // it exists, and that it is ready, without asking again.
-func (s *Server) record(ctx context.Context, id string, host computer.Computer) error {
-	if err := s.deps.Store.SetComputerState(ctx, id, string(host.State), host.ContainerID); err != nil {
+func (f *computerFleet) record(ctx context.Context, id string, host computer.Computer) error {
+	if err := f.deps.Store.SetComputerState(ctx, id, string(host.State), host.ContainerID); err != nil {
 		return err
 	}
-	s.computerState(ctx, id, string(host.State))
-	s.announceHome(ctx, id, string(host.State))
+	f.computerState(ctx, id, string(host.State))
+	f.announceHome(ctx, id, string(host.State))
 	return nil
 }
 
 // announceHome publishes the home computer's state on the global topic.
-func (s *Server) announceHome(ctx context.Context, id, state string) {
+func (f *computerFleet) announceHome(ctx context.Context, id, state string) {
 	e, err := event.New(event.TypeComputerState, event.TopicGlobal, event.ComputerState{ComputerID: id, State: state})
 	if err != nil {
-		s.log.Error("encode home computer state event", "computer_id", id, "error", err)
+		f.log.Error("encode home computer state event", "computer_id", id, "error", err)
 		return
 	}
-	s.deps.Bus.Emit(ctx, e)
+	f.deps.Bus.Emit(ctx, e)
 }
 
 // keepHome ensures the home computer, and tries again after delay, then after
@@ -179,16 +179,16 @@ func (s *Server) announceHome(ctx context.Context, id, state string) {
 // there yet, or a sandbox image that is still being built, must not keep the
 // API from serving. What the user sees meanwhile is the home computer listed
 // as creating, and in Settings the system check naming what is missing.
-func (s *Server) keepHome(ctx context.Context, delay time.Duration) {
+func (f *computerFleet) keepHome(ctx context.Context, delay time.Duration) {
 	for {
-		err := s.EnsureHome(ctx)
+		err := f.EnsureHome(ctx)
 		if err == nil {
 			return
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		s.log.Error("ensure home computer", "error", err, "retry_in", delay.String())
+		f.log.Error("ensure home computer", "error", err, "retry_in", delay.String())
 		select {
 		case <-ctx.Done():
 			return
@@ -201,14 +201,14 @@ func (s *Server) keepHome(ctx context.Context, delay time.Duration) {
 // startComputer starts a stopped computer's container, held to the sandbox
 // its row records: a change that reached the container only in part before it
 // stopped is completed here.
-func (s *Server) startComputer(ctx context.Context, cx store.Computer, host *computer.Computer) error {
-	if err := s.mountSkills(ctx, cx, host); err != nil {
+func (f *computerFleet) startComputer(ctx context.Context, cx store.Computer, host *computer.Computer) error {
+	if err := f.mountSkills(ctx, cx, host); err != nil {
 		return err
 	}
-	if err := s.deps.Computers.Confine(ctx, host, s.confinement(cx.Sandbox)); err != nil {
+	if err := f.deps.Computers.Confine(ctx, host, f.confinement(cx.Sandbox)); err != nil {
 		return err
 	}
-	return s.deps.Computers.Start(ctx, host)
+	return f.deps.Computers.Start(ctx, host)
 }
 
 // runExecutor returns the executor a run in a computer acts through. The
@@ -216,54 +216,54 @@ func (s *Server) startComputer(ctx context.Context, cx store.Computer, host *com
 // starts it, so a run starts it; and the home computer's container may be
 // gone, so a run makes it again over the volume. A computer that cannot be
 // started refuses the run, saying why.
-func (s *Server) runExecutor(ctx context.Context, id string) (executor.Executor, error) {
-	s.startMu.Lock()
-	defer s.startMu.Unlock()
-	cx, err := s.deps.Store.Computer(ctx, id)
+func (f *computerFleet) runExecutor(ctx context.Context, id string) (executor.Executor, error) {
+	f.startMu.Lock()
+	defer f.startMu.Unlock()
+	cx, err := f.deps.Store.Computer(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	host, err := s.deps.Computers.Inspect(ctx, cx.ID)
+	host, err := f.deps.Computers.Inspect(ctx, cx.ID)
 	if errors.Is(err, computer.ErrNoComputer) && cx.Home {
-		if err := s.EnsureHome(ctx); err != nil {
+		if err := f.EnsureHome(ctx); err != nil {
 			return nil, err
 		}
-		host, err = s.deps.Computers.Inspect(ctx, cx.ID)
+		host, err = f.deps.Computers.Inspect(ctx, cx.ID)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if host.State == computer.StateStopped {
-		if cx, err = s.changeState(ctx, cx, func(ctx context.Context, cx store.Computer, host *computer.Computer) error {
-			return s.startComputer(ctx, cx, host)
+		if cx, err = f.changeState(ctx, cx, func(ctx context.Context, cx store.Computer, host *computer.Computer) error {
+			return f.startComputer(ctx, cx, host)
 		}); err != nil {
-			s.log.Error("start computer for a run", "computer_id", id, "error", err)
+			f.log.Error("start computer for a run", "computer_id", id, "error", err)
 			return nil, conflictf("computer %s could not be started: %v", id, err)
 		}
-		s.idle.used(cx.ID, time.Now())
-		if host, err = s.deps.Computers.Inspect(ctx, cx.ID); err != nil {
+		f.idle.used(cx.ID, time.Now())
+		if host, err = f.deps.Computers.Inspect(ctx, cx.ID); err != nil {
 			return nil, err
 		}
 	}
 	if host.State != computer.StateRunning {
 		return nil, notRunning(cx, host.State)
 	}
-	return s.deps.Computers.Executor(host)
+	return f.deps.Computers.Executor(host)
 }
 
 // projectExecutor holds the home computer in use until the status read ends.
-func (s *Server) projectExecutor(ctx context.Context, sessionID string) (executor.Executor, func(), error) {
-	home, err := s.deps.Store.HomeComputer(ctx)
+func (f *computerFleet) projectExecutor(ctx context.Context, sessionID string) (executor.Executor, func(), error) {
+	home, err := f.deps.Store.HomeComputer(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	s.startMu.Lock()
-	release, err := s.runs.borrowComputer(sessionID, home.ID)
-	s.startMu.Unlock()
+	f.startMu.Lock()
+	release, err := f.runs.borrowComputer(sessionID, home.ID)
+	f.startMu.Unlock()
 	if err != nil {
 		return nil, nil, err
 	}
-	ex, err := s.runExecutor(ctx, home.ID)
+	ex, err := f.runExecutor(ctx, home.ID)
 	if err != nil {
 		release()
 		return nil, nil, err

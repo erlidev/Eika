@@ -26,16 +26,16 @@ const idleSweepInterval = time.Minute
 // What it knows lives in memory: after a restart every running computer
 // gets the whole timeout again, which errs on the side of leaving one up.
 type idleComputers struct {
-	server *Server
+	fleet *computerFleet
 
 	mu sync.Mutex
 	// lastUsed is when each computer was last seen in use, by computer id.
 	lastUsed map[string]time.Time
 }
 
-// newIdleComputers returns the idle stopper of the server.
-func newIdleComputers(s *Server) *idleComputers {
-	return &idleComputers{server: s, lastUsed: make(map[string]time.Time)}
+// newIdleComputers returns the idle stopper of a fleet.
+func newIdleComputers(f *computerFleet) *idleComputers {
+	return &idleComputers{fleet: f, lastUsed: make(map[string]time.Time)}
 }
 
 // used records that a computer was in use at the given time. A chat, which
@@ -69,33 +69,33 @@ func (i *idleComputers) watch(ctx context.Context) {
 // timeout before now. A computer it sees running for the first time counts
 // as used now.
 func (i *idleComputers) sweep(ctx context.Context, now time.Time) {
-	s := i.server
-	timeout := s.idleTimeout(ctx)
+	f := i.fleet
+	timeout := f.idleTimeout(ctx)
 	if timeout == 0 {
 		return
 	}
-	all, err := s.deps.Store.Computers(ctx)
+	all, err := f.deps.Store.Computers(ctx)
 	if err != nil {
-		s.log.Error("list computers for the idle sweep", "error", err)
+		f.log.Error("list computers for the idle sweep", "error", err)
 		return
 	}
-	for id := range s.runs.computersInUse() {
+	for id := range f.runs.computersInUse() {
 		i.used(id, now)
 	}
 	for _, cx := range i.idle(all, now, timeout) {
 		// Serialize the last check and stop with a project read acquiring its lease.
-		s.startMu.Lock()
+		f.startMu.Lock()
 		if i.inUse(cx) {
-			s.startMu.Unlock()
+			f.startMu.Unlock()
 			continue
 		}
-		_, err := s.changeState(ctx, cx, s.stopComputer)
-		s.startMu.Unlock()
+		_, err := f.changeState(ctx, cx, f.stopComputer)
+		f.startMu.Unlock()
 		if err != nil {
-			s.log.Error("stop idle computer", "computer_id", cx.ID, "error", err)
+			f.log.Error("stop idle computer", "computer_id", cx.ID, "error", err)
 			continue
 		}
-		s.log.Info("idle computer stopped", "computer_id", cx.ID, "idle_timeout", timeout.String())
+		f.log.Info("idle computer stopped", "computer_id", cx.ID, "idle_timeout", timeout.String())
 	}
 }
 
@@ -126,7 +126,7 @@ func (i *idleComputers) idle(all []store.Computer, now time.Time, timeout time.D
 
 // inUse reports whether a run is going in the computer.
 func (i *idleComputers) inUse(cx store.Computer) bool {
-	return i.server.runs.computersInUse()[cx.ID]
+	return i.fleet.runs.computersInUse()[cx.ID]
 }
 
 // watchIdleCompaction checks the home session after Core has been idle.

@@ -281,9 +281,8 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 		parent = ctx
 	}
 	runCtx, cancel := context.WithCancel(parent)
-	s.startMu.Lock()
-	active, err := r.reserve(sessionID, sess.ComputerID, work, cancel)
-	s.startMu.Unlock()
+	var active *activeRun
+	s.fleet.serialize(func() { active, err = r.reserve(sessionID, sess.ComputerID, work, cancel) })
 	if err != nil {
 		cancel()
 		return store.Run{}, nil, err
@@ -323,7 +322,7 @@ func (r *runs) launch(ctx context.Context, sessionID, model string, work job) (s
 	var ex executor.Executor
 	var checkpoint checkpointer
 	if s.usesComputer(sess) {
-		if ex, err = s.runExecutor(ctx, sess.ComputerID); err != nil {
+		if ex, err = s.fleet.runExecutor(ctx, sess.ComputerID); err != nil {
 			return store.Run{}, nil, err
 		}
 		if (sess.Kind == store.SessionSubagent || sess.Kind == store.SessionRoutine) && sess.ProjectID != "" {
@@ -793,7 +792,7 @@ func (r *runs) borrowComputer(sessionID, computerID string) (func(), error) {
 	a.borrowed[computerID]++
 	r.mu.Unlock()
 	return func() {
-		r.server.idle.used(computerID, time.Now())
+		r.server.fleet.idle.used(computerID, time.Now())
 		r.mu.Lock()
 		a.borrowed[computerID]--
 		if a.borrowed[computerID] == 0 {
@@ -805,7 +804,7 @@ func (r *runs) borrowComputer(sessionID, computerID string) (func(), error) {
 
 // forget drops a finished run.
 func (r *runs) forget(a *activeRun) {
-	r.server.idle.used(a.computerID, time.Now())
+	r.server.fleet.idle.used(a.computerID, time.Now())
 	id := a.runID()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -836,7 +835,7 @@ func (r *runs) releaseIdle(a *activeRun) {
 func (r *runs) finish(a *activeRun, queued queuedMessages) {
 	// A run shorter than the idle stopper's sweep is never seen going, so
 	// its end is what counts as the computer's last use.
-	r.server.idle.used(a.computerID, time.Now())
+	r.server.fleet.idle.used(a.computerID, time.Now())
 	id := a.runID()
 	r.mu.Lock()
 	defer r.mu.Unlock()

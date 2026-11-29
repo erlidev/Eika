@@ -88,7 +88,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, opts Options)
 	var proxy *egress.Proxy
 	if host.EgressControl() {
 		proxy = egress.New(egress.Options{Control: liveProxyControl(opts.LiveTest), Policy: func(ctx context.Context, id string) (egress.Policy, error) {
-			return s.EgressPolicy(ctx, id)
+			return s.fleet.EgressPolicy(ctx, id)
 		}, Halted: func() bool { return s.gate.Halted().Halted },
 			Run: func(id string) (string, string) { return s.runs.onComputer(id) },
 			Report: func(r egress.Report) {
@@ -124,7 +124,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, opts Options)
 	// down. Reconciling is how the recorded states catch up; a Docker daemon
 	// that is not there yet stops a controlled host from serving until it can
 	// verify that its computers are confined.
-	if err := s.reconcileComputers(ctx); err != nil {
+	if err := s.fleet.reconcileComputers(ctx); err != nil {
 		if host.EgressControl() {
 			return err
 		}
@@ -210,7 +210,7 @@ var (
 // and the delegation and report tools to its subagents.
 func agentToolRegistry(deps builtin.Deps, server func() *Server) (*tool.Registry, error) {
 	deps.HomeExecutor = func(ctx context.Context, sessionID string) (executor.Executor, func(), error) {
-		return server().projectExecutor(ctx, sessionID)
+		return server().fleet.projectExecutor(ctx, sessionID)
 	}
 	deps.Subagents = delegation{server: server}
 	deps.QuestionRelay = delegation{server: server}.AskSubagent

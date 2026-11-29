@@ -194,7 +194,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	// table is written first, so a container that refuses the change leaves
 	// the new values saved, and the next start applies them.
 	if touchesSandbox(req) {
-		if err := s.applyHomeSandbox(r.Context()); err != nil {
+		if err := s.fleet.applyHomeSandbox(r.Context()); err != nil {
 			s.fail(w, r, err)
 			return
 		}
@@ -347,7 +347,7 @@ func (s *Server) validateSetting(ctx context.Context, key string, value json.Raw
 		if err := strictJSON(value, &limits); err != nil {
 			return invalidf("%s must be an object of cpus, memory_mb, and pids", key)
 		}
-		return s.checkLimits(ctx, limits)
+		return s.fleet.checkLimits(ctx, limits)
 	case settingSandboxEgress:
 		var e egressBody
 		if err := strictJSON(value, &e); err != nil {
@@ -501,27 +501,6 @@ func (s *Server) renameModelSettings(ctx context.Context, oldName, newName strin
 		return nil
 	}
 	return s.deps.Store.SetSettings(ctx, writes)
-}
-
-// sandboxImage returns the image the home computer's container is created
-// from: the settings' choice, or the deployment's default.
-func (s *Server) sandboxImage(ctx context.Context) string {
-	var image string
-	if readSetting(ctx, s.deps.Store, s.log, settingSandboxImage, &image) && image != "" {
-		return image
-	}
-	return s.cfg.SandboxImage
-}
-
-// idleTimeout returns how long a running computer may go without a run
-// before the harness stops it, and 0 when the settings say never.
-func (s *Server) idleTimeout(ctx context.Context) time.Duration {
-	minutes := defaultIdleMinutes
-	var n int
-	if readSetting(ctx, s.deps.Store, s.log, settingIdleMinutes, &n) && n >= 0 {
-		minutes = min(n, maxIdleMinutes)
-	}
-	return time.Duration(minutes) * time.Minute
 }
 
 func (s *Server) idleCompactionSettings(ctx context.Context) (int, time.Duration) {

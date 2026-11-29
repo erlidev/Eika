@@ -36,7 +36,7 @@ func errSkillsBusy(why string) error {
 // skillInstallerFor returns the installer, or 503 until the skills rows have
 // been reconciled with the volume (or on a host that cannot run it).
 func (s *Server) skillInstallerFor() (*skill.Installer, error) {
-	if in := s.SkillInstaller(); in != nil {
+	if in := s.skills.current(); in != nil {
 		return in, nil
 	}
 	return nil, errSkillsBusy("skills are not available right now: the skills installer is not up")

@@ -9,9 +9,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/erlidev/eika/internal/egress"
 	"github.com/erlidev/eika/internal/inference"
+	"github.com/erlidev/eika/internal/memory"
+	"github.com/erlidev/eika/internal/memory/repo"
 	"github.com/erlidev/eika/internal/sentry"
 	"github.com/erlidev/eika/internal/skill"
+	"github.com/erlidev/eika/internal/skill/volume"
 	"github.com/erlidev/eika/internal/store"
 	"github.com/erlidev/eika/internal/tool/builtin"
 )
@@ -24,14 +28,14 @@ func (s *Server) DelegationPriority(ctx context.Context, home string) (inference
 
 // KeepHome runs the retry loop that ensures the home computer, with its first
 // pause shortened to delay.
-func (s *Server) KeepHome(ctx context.Context, delay time.Duration) { s.keepHome(ctx, delay) }
+func (s *Server) KeepHome(ctx context.Context, delay time.Duration) { s.fleet.keepHome(ctx, delay) }
 
 // ProbeProviders probes every stored provider once, as Run does at start.
 func (s *Server) ProbeProviders(ctx context.Context) { s.probeProviders(ctx) }
 
 // SweepIdle runs one idle sweep as though it were now, which lets a test
 // move the clock instead of waiting out the timeout.
-func (s *Server) SweepIdle(ctx context.Context, now time.Time) { s.idle.sweep(ctx, now) }
+func (s *Server) SweepIdle(ctx context.Context, now time.Time) { s.fleet.idle.sweep(ctx, now) }
 
 // BindAgentToolsForTest uses the production project and delegation bindings
 // with the test host.
@@ -95,7 +99,34 @@ func (s *Server) CanaryForTest() string { return s.canary.get() }
 
 // SetSkillInstaller publishes an installer whose volume is a test directory,
 // as recoverSkills does for the real one.
-func (s *Server) SetSkillInstaller(in *skill.Installer) { s.skillInstaller.Store(in) }
+func (s *Server) SetSkillInstaller(in *skill.Installer) { s.skills.installer.Store(in) }
 
 // TrippedForTest delivers a tripwire as the gate does when a chain completes.
 func (s *Server) TrippedForTest(ctx context.Context, t sentry.Tripped) { s.tripped(ctx, t) }
+
+// EnsureHome makes the home computer exist and run.
+func (s *Server) EnsureHome(ctx context.Context) error { return s.fleet.EnsureHome(ctx) }
+
+// EgressPolicy is what the egress proxy asks about a computer.
+func (s *Server) EgressPolicy(ctx context.Context, id string) (egress.Policy, error) {
+	return s.fleet.EgressPolicy(ctx, id)
+}
+
+// EnsureMemory makes the memory computer exist and run.
+func (s *Server) EnsureMemory(ctx context.Context) error { return s.memory.ensure(ctx) }
+
+// MemoryRepository returns the memory repository, starting its computer.
+func (s *Server) MemoryRepository(ctx context.Context) (*repo.Repository, error) {
+	return s.memory.repository(ctx)
+}
+
+// MemoryWriter returns the memory writer, nil until recovery has finished.
+func (s *Server) MemoryWriter() *memory.Writer { return s.memory.current() }
+
+// EnsureSkillsInstaller makes the installer computer exist and run.
+func (s *Server) EnsureSkillsInstaller(ctx context.Context) error { return s.skills.ensure(ctx) }
+
+// SkillsVolume returns the skills volume's operations, starting the installer.
+func (s *Server) SkillsVolume(ctx context.Context) (*volume.Volume, error) {
+	return s.skills.volume(ctx)
+}

@@ -57,7 +57,7 @@ func memoryError(err error) error {
 }
 
 func (s *Server) memoryWriterFor() (*memory.Writer, error) {
-	if w := s.MemoryWriter(); w != nil {
+	if w := s.memory.current(); w != nil {
 		return w, nil
 	}
 	return nil, errMemoryBusy(errNoMemory.Error())

@@ -176,8 +176,9 @@ func TestProjectAndDelegationToolsAreOnlyAvailableThroughEikaDefinition(t *testi
 
 func TestBorrowedComputerIsInUseUntilLastRelease(t *testing.T) {
 	s := runtimeServer(t)
-	s.idle = newIdleComputers(s)
 	s.runs = newRuns(s)
+	s.fleet = newComputerFleet(&s.deps, s.log, "")
+	s.fleet.runs = s.runs
 	active, err := s.runs.reserve("home", "", job{}, func() {})
 	if err != nil {
 		t.Fatal(err)
@@ -191,15 +192,15 @@ func TestBorrowedComputerIsInUseUntilLastRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.idle.inUse(store.Computer{ID: "computer"}) {
+	if !s.fleet.idle.inUse(store.Computer{ID: "computer"}) {
 		t.Fatal("borrowed computer is idle")
 	}
 	first()
-	if !s.idle.inUse(store.Computer{ID: "computer"}) {
+	if !s.fleet.idle.inUse(store.Computer{ID: "computer"}) {
 		t.Fatal("second borrower lost its lease")
 	}
 	second()
-	if s.idle.inUse(store.Computer{ID: "computer"}) {
+	if s.fleet.idle.inUse(store.Computer{ID: "computer"}) {
 		t.Fatal("released computer is still in use")
 	}
 	if _, err := s.runs.borrowComputer("missing", "computer"); err == nil {
@@ -212,8 +213,9 @@ func TestABackgroundTurnIsKnownAsOneFromTheMomentItHoldsTheSession(t *testing.T)
 	// reservation from another goroutine; it must see the turn as one it can
 	// join, never a plain run in its way.
 	s := runtimeServer(t)
-	s.idle = newIdleComputers(s)
 	s.runs = newRuns(s)
+	s.fleet = newComputerFleet(&s.deps, s.log, "")
+	s.fleet.runs = s.runs
 	seen := make(chan bool)
 	go func() {
 		for {

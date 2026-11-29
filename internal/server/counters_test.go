@@ -140,8 +140,9 @@ func TestNothingHeldBetweenRunsContainsTheKey(t *testing.T) {
 // their use of the counter's routes; a run that has no counter yet is safe.
 func TestEveryWayOutOfARunEndsItsUseOfTheCounterRoutes(t *testing.T) {
 	s := &Server{}
-	s.idle = newIdleComputers(s)
 	s.runs = newRuns(s)
+	s.fleet = newComputerFleet(&s.deps, s.log, "")
+	s.fleet.runs = s.runs
 	ep := endpointOn(t, "http://127.0.0.1:1/v1", secretKey, probe.CountChat)
 
 	attach := func() (*activeRun, interface{ Attached() bool }) {

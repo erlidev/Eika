@@ -51,25 +51,25 @@ func (s *Server) handleListComputers(w http.ResponseWriter, r *http.Request) {
 }
 
 // stopComputer stops the runs in a computer and then its container.
-func (s *Server) stopComputer(ctx context.Context, cx store.Computer, host *computer.Computer) error {
-	s.stopRunsIn(ctx, cx)
-	return s.deps.Computers.Stop(ctx, host)
+func (f *computerFleet) stopComputer(ctx context.Context, cx store.Computer, host *computer.Computer) error {
+	f.stopRunsIn(ctx, cx)
+	return f.deps.Computers.Stop(ctx, host)
 }
 
 // changeState runs one lifecycle operation on a computer and records the
 // state it reached.
-func (s *Server) changeState(ctx context.Context, cx store.Computer, op func(context.Context, store.Computer, *computer.Computer) error) (store.Computer, error) {
-	host, err := s.deps.Computers.Inspect(ctx, cx.ID)
+func (f *computerFleet) changeState(ctx context.Context, cx store.Computer, op func(context.Context, store.Computer, *computer.Computer) error) (store.Computer, error) {
+	host, err := f.deps.Computers.Inspect(ctx, cx.ID)
 	if err != nil {
 		return store.Computer{}, err
 	}
 	if err := op(ctx, cx, &host); err != nil {
 		return store.Computer{}, err
 	}
-	if err := s.deps.Store.SetComputerState(ctx, cx.ID, string(host.State), host.ContainerID); err != nil {
+	if err := f.deps.Store.SetComputerState(ctx, cx.ID, string(host.State), host.ContainerID); err != nil {
 		return store.Computer{}, err
 	}
-	s.computerState(ctx, cx.ID, string(host.State))
+	f.computerState(ctx, cx.ID, string(host.State))
 	cx.State = string(host.State)
 	return cx, nil
 }
@@ -84,12 +84,12 @@ func notRunning(cx store.Computer, state computer.State) error {
 // running there, before the container goes away under them. It detaches from
 // the request that asked for it: a run left going would keep writing through
 // an executor that no longer has a container behind it.
-func (s *Server) stopRunsIn(ctx context.Context, cx store.Computer) {
+func (f *computerFleet) stopRunsIn(ctx context.Context, cx store.Computer) {
 	ctx, cancel := teardown(ctx)
 	defer cancel()
-	s.runs.stopSessionsOf(ctx, s.deps.Store, cx.ID)
-	if s.deps.MCP != nil {
-		s.deps.MCP.StopComputer(cx.ID)
+	f.runs.stopSessionsOf(ctx, f.deps.Store, cx.ID)
+	if f.deps.MCP != nil {
+		f.deps.MCP.StopComputer(cx.ID)
 	}
 }
 
