@@ -361,8 +361,9 @@ func TestAStdioMCPServerRunsInThePluginComputer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := a.host.started(); !slices.Equal(got, []string{plugin}) || plugin == home.ID {
-		t.Errorf("started in %v, want only the plugin computer %s", got, plugin)
+	started := a.host.started()
+	if len(started) == 0 || plugin == home.ID || slices.ContainsFunc(started, func(id string) bool { return id != plugin }) {
+		t.Errorf("started in %v, want only the plugin computer %s", started, plugin)
 	}
 	// It is no computer an agent or the API can name, and it reaches out
 	// through the proxy.
@@ -377,8 +378,8 @@ func TestAStdioMCPServerRunsInThePluginComputer(t *testing.T) {
 
 	// A second connect replaces the process; it does not add one per session.
 	a.connectMCP(t, server.ID)
-	if got := a.host.started(); !slices.Equal(got, []string{plugin, plugin}) {
-		t.Errorf("started in %v", got)
+	if got := a.host.started(); len(got) != len(started)+1 {
+		t.Errorf("started in %v after one more connect, was %v", got, started)
 	}
 }
 

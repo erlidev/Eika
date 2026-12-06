@@ -182,8 +182,8 @@ func NewPool(opts Options) *Pool {
 	return &Pool{opts: opts, log: opts.Logger, ctx: ctx, stop: stop, servers: map[string]*server{}, flows: map[string]*authFlow{}}
 }
 
-// Start connects every enabled remote server in the background, so their
-// tools are there when the first run asks.
+// Start connects every enabled server in the background, so their tools are
+// in the catalog when the first run asks.
 func (p *Pool) Start(ctx context.Context) error {
 	cfgs, err := p.opts.Store.MCPServers(ctx)
 	if err != nil {
@@ -191,7 +191,7 @@ func (p *Pool) Start(ctx context.Context) error {
 	}
 	for _, cfg := range cfgs {
 		s := p.serverFor(cfg)
-		if cfg.Enabled && cfg.Kind == KindHTTP {
+		if cfg.Enabled {
 			p.connectInBackground(s)
 		}
 	}
@@ -216,8 +216,8 @@ func (p *Pool) Close() {
 	p.wg.Wait()
 }
 
-// Changed takes a server's new configuration: its connections end, and a
-// remote server that is on connects again.
+// Changed takes a server's new configuration: its connection ends, and a
+// server that is on connects again.
 func (p *Pool) Changed(ctx context.Context, id string) {
 	s, cfg, err := p.lookup(ctx, id)
 	if err != nil {
@@ -232,7 +232,7 @@ func (p *Pool) Changed(ctx context.Context, id string) {
 	s.mu.Unlock()
 	s.addLog("eika", "info", "configuration changed")
 	p.emit(s)
-	if cfg.Enabled && cfg.Kind == KindHTTP {
+	if cfg.Enabled {
 		p.connectInBackground(s)
 	}
 }

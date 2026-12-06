@@ -25,7 +25,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-func TestPoolStartConnectsTheEnabledRemoteServers(t *testing.T) {
+func TestPoolStartConnectsTheEnabledServers(t *testing.T) {
 	s := &mcptest.Server{Tools: []mcptest.Tool{echoTool("echo")}}
 	l := &launcher{server: s}
 	store := &memStore{servers: []mcp.ServerConfig{
@@ -43,9 +43,9 @@ func TestPoolStartConnectsTheEnabledRemoteServers(t *testing.T) {
 	if st := pool.Status("off"); st.State != mcp.StateDisabled {
 		t.Errorf("status of the server turned off = %+v, want disabled", st)
 	}
-	if st := pool.Status("local"); st.State != mcp.StateIdle || len(l.pipes) != 0 {
-		t.Errorf("stdio server status = %+v, launched %v; want it left alone", st, l.pipes)
-	}
+	eventually(t, "the enabled stdio server to start", func() bool {
+		return pool.Status("local").State == mcp.StateConnected && l.launched() == 1
+	})
 
 }
 

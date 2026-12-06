@@ -77,6 +77,9 @@ type CallContext struct {
 	SessionID  string
 	RunID      string
 	CallID     string
+	// GateRunID is the run row's id, which the gate keys a run by; it can
+	// differ from RunID, the loop's turn.
+	GateRunID string
 }
 
 // Output streams a piece of a running tool's output as a tool.output event.

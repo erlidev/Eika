@@ -888,6 +888,22 @@ runs.begin -> mcp.Pool.Tools(ctx, computer)
   egress through the proxy, and is not stopped for being idle. A server's
   environment, which commonly holds a token, is readable from no computer an
   agent can reach.
+- **Plugins for agents** (`server/plugins.go`, `tool/builtin/plugins.go`):
+  only `eika` has `plugin_find` and `plugin_call`; no MCP tool enters a
+  tools array. The pool connects every enabled server at start, and
+  `Pool.Plugins` gives each one's last listing without connecting. The home
+  preamble carries the catalog before the skills section, frozen with the
+  snapshot: `## Plugins (...)` and one line per plugin with tools, its server
+  title and up to eight tool names (`(+N)` for the rest); blocked tools are
+  left out. `plugin_find {plugin?, query?}` returns up to ten tools with
+  description and compact input schema as text. `plugin_call {plugin, tool,
+  arguments}` checks the plugin and tool exist, asks `Decide` (`KindPlugin`,
+  name `plugin/tool`, destination the value of the tool's destination
+  argument, the run row's id from `CallContext.GateRunID`), calls through
+  `Pool.CallPlugin` and names `plugin:<plugin>/<tool>` as the result's
+  source, which is how the loop knows to ingest it (`SourcePlugin`, one
+  segment). A blocked call is the harness's `Blocked: <reason>` and is not
+  ingested.
 - **Tool settings** (`sentry/plugins.go`, `plugin_tools`, migration 0045):
   each listed tool gets a row the first time `Options.Listed` sees it, with
   the setting `sentry.ProposeTool` derives from its annotations and schema

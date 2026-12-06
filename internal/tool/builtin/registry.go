@@ -36,6 +36,8 @@ type Deps struct {
 	Schedule ScheduleTools
 	// Skills is the skills store skill_use reads.
 	Skills Skills
+	// Plugins is what plugin_find and plugin_call reach.
+	Plugins Plugins
 }
 
 // Registry returns a registry holding every built-in tool. It is the one place
@@ -66,6 +68,8 @@ func Registry(d Deps) (*tool.Registry, error) {
 		memoryTool{name: "memory_write", memory: d.Memory, check: d.MemoryCheck},
 		memoryTool{name: "memory_forget", memory: d.Memory, check: d.MemoryCheck},
 		skillUseTool{skills: d.Skills},
+		pluginFindTool{plugins: d.Plugins},
+		pluginCallTool{plugins: d.Plugins},
 		scheduleTool{name: "routine_create", call: d.Schedule},
 		scheduleTool{name: "routine_list", call: d.Schedule},
 		scheduleTool{name: "routine_update", call: d.Schedule},

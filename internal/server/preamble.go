@@ -27,6 +27,7 @@ type preambleData struct {
 	brief               string
 	home                bool
 	skills              string // the skill catalog, home and worker; already labelled
+	plugins             string // the plugin catalog, home only; already labelled
 	memory              string // the memory section, home only; already labelled
 	zone, locale        string
 }
@@ -64,6 +65,9 @@ func renderPreamble(d preambleData) string {
 	add("Brief", d.brief)
 	add("Time zone", d.zone)
 	add("Locale", d.locale)
+	if d.plugins != "" {
+		parts = append(parts, d.plugins)
+	}
 	if d.skills != "" {
 		parts = append(parts, strings.TrimRight(d.skills, "\n"))
 	}
@@ -163,6 +167,9 @@ func (s *Server) buildPreamble(ctx context.Context, sess store.Session, mem memo
 				return "", agent.MemorySnapshot{}, err
 			}
 			d.memory = snap.Text
+		}
+		if d.plugins, err = s.pluginCatalog(ctx); err != nil {
+			return "", agent.MemorySnapshot{}, err
 		}
 	}
 	if skills != nil && hasSkills(sess) {

@@ -3168,3 +3168,11 @@ and description and schema hashes, proposed by `sentry.ProposeTool` when the
 pool first lists the tool (`mcp.Options.Listed`) and never overwritten.
 `Decide` reads it for `KindPlugin`; `ask`, `known` and an unlisted tool ask,
 which is a deny until P11-06. Plugin arguments are checked for credentials.
+
+## P11-03: Plugin catalog, plugin_find and plugin_call
+
+`eika` has the two tools and a frozen catalog in its preamble. Calls go through
+`Decide` as `KindPlugin` and the result through ingest as `SourcePlugin`. The
+pool connects every enabled server at start. Test: a scripted home turn finds a
+tool, runs the read-only one (wrapped as untrusted) and is blocked on a send to
+a new address.

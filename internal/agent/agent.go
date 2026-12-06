@@ -593,7 +593,13 @@ func (a *Agent) callTool(ctx context.Context, s *Session, runID string, c provid
 // list the page's headings or return filtered page text. A result that never ran
 // the tool (a block, an unknown tool) is the harness's own and is left alone. A gate that cannot ingest withholds the content.
 func (a *Agent) ingest(ctx context.Context, s *Session, runID string, c provider.ToolCall, ran bool, r *tool.Result) error {
-	if a.opts.Gate == nil || !ran || (c.Name != "web_fetch" && c.Name != "web_search") {
+	if a.opts.Gate == nil || !ran {
+		return nil
+	}
+	// A plugin call is ingested only when the plugin ran, which it says by
+	// naming itself as the result's source; a block is the harness's own.
+	plugin := c.Name == "plugin_call" && r.SourceURL != ""
+	if c.Name != "web_fetch" && c.Name != "web_search" && !plugin {
 		return nil
 	}
 	src := sentry.Source{Session: s.ID, Run: a.gateRun(runID), Key: s.ID + ":" + c.ID}
@@ -602,6 +608,9 @@ func (a *Agent) ingest(ctx context.Context, s *Session, runID string, c provider
 	switch {
 	case c.Name == "web_fetch":
 		src.Kind, src.Name = sentry.SourceFetch, r.SourceURL
+		segs = []sentry.Segment{{Source: src, Text: r.Content}}
+	case plugin:
+		src.Kind, src.Name = sentry.SourcePlugin, r.SourceURL
 		segs = []sentry.Segment{{Source: src, Text: r.Content}}
 	case r.IsError:
 		// An error carries text the backend echoed, so it is one segment.
@@ -632,7 +641,7 @@ func (a *Agent) ingest(ctx context.Context, s *Session, runID string, c provider
 		}
 		return nil
 	}
-	if c.Name == "web_fetch" || r.IsError {
+	if c.Name != "web_search" || r.IsError {
 		r.Content = got[0].Text
 		r.Removed = got[0].Removed
 		return nil
@@ -697,6 +706,7 @@ func (a *Agent) dispatch(ctx context.Context, s *Session, runID string, c provid
 		SessionID:  s.ID,
 		RunID:      runID,
 		CallID:     c.ID,
+		GateRunID:  a.gateRun(runID),
 	}, json.RawMessage(c.Arguments))
 	return res, true, err
 }

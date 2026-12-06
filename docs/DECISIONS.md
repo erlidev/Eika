@@ -3512,3 +3512,17 @@ top-level property named like a recipient (`to`, `recipient(s)`, `email`,
 asks rather than allows, so a call can never outrun its proposal. Every string
 in a plugin call's arguments, keys included, is outbound for the credential
 check.
+
+## Plugins reach eika through two tools (P11-03)
+
+`eika` gets `plugin_find` and `plugin_call` and a catalog line per plugin; MCP
+tools never enter the tools array, so connecting, changing or losing a plugin
+never changes a session's prefix. The catalog is frozen with the snapshot like
+the skills catalog; a plugin connected later reaches the session at its next
+compaction. The pool now connects every enabled server at start, stdio ones
+included, because the catalog is read from the last listing and a server that
+never connected would be invisible. `plugin_call` decides the call itself,
+after the loop's own decision on `plugin_call`, because only it knows the
+plugin, tool and destination. A tool that does not exist is reported as such
+before the gate, so the model learns the name is wrong rather than that it was
+refused.

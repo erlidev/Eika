@@ -63,7 +63,7 @@ func (o Override) Apply(d Definition) Definition {
 // Builtins returns all definitions in stable name order.
 func Builtins() []Definition {
 	return []Definition{
-		definition("eika", "Converses, plans and delegates work.", "main", 40, []string{"history_read", "history_search", "memory_forget", "memory_read", "memory_search", "memory_write", "project_create", "project_list", "project_open", "project_update",
+		definition("eika", "Converses, plans and delegates work.", "main", 40, []string{"history_read", "history_search", "memory_forget", "memory_read", "memory_search", "memory_write", "plugin_call", "plugin_find", "project_create", "project_list", "project_open", "project_update",
 			"routine_create", "routine_delete", "routine_list", "routine_update", "skill_use", "subagent_cancel", "subagent_message", "subagent_start", "subagent_status", "wake_me", "web_search"}, ownCompaction("eika")),
 		definition("researcher", "Reads the web and reports findings.", "fast", 200, []string{"ask_user", "report", "routine_create", "routine_delete", "routine_list", "routine_update", "wake_me", "web_fetch", "web_search"},
 			preserving("Preserve the research question, findings, source URLs, uncertainty and open questions.")),

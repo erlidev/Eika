@@ -760,7 +760,7 @@ otherwise.
       (`design/sentry.md` 5), proposed when a tool is first listed. `Decide` for
       `KindPlugin` reads them; until approvals exist an `ask` denies with "this is
       not available right now".
-- [ ] **P11-03**: The catalog in `eika`'s preamble (frozen per snapshot) and the
+- [x] **P11-03**: The catalog in `eika`'s preamble (frozen per snapshot) and the
       tools `plugin_find` and `plugin_call`, for `eika` only. A call goes through
       `Decide` as `KindPlugin` with its destination, and its result through
       ingest as `SourcePlugin`. A plugin that fails gives a normal tool error.
@@ -1026,7 +1026,7 @@ and `design/sentry.md` sections 3 ("The first-seen index") and 7.
 - [x] Stdio servers run in one shared plugin computer, labelled `eika.role=plugin`,
       that no agent tool can target. The MCP launcher (`server/mcp_pool.go`) starts
       them there.
-- [ ] Catalog in `eika`'s preamble, and the tools `plugin_find` and `plugin_call`,
+- [x] Catalog in `eika`'s preamble, and the tools `plugin_find` and `plugin_call`,
       for `eika` only.
 - [ ] Tool settings: each plugin tool is `allow`, `known`, `ask` or `block`, and
       may have a destination argument, proposed from its schema. Defaults follow
