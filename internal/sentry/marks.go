@@ -3,6 +3,7 @@ package sentry
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
@@ -59,6 +60,7 @@ const minHiddenRun = 8
 
 var (
 	urlPattern  = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"'\x60)\]]+`)
+	mailPattern = regexp.MustCompile(`(?i)\b[a-z0-9][a-z0-9._%+-]{0,63}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b`)
 	hostPattern = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}\b|\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 )
 
@@ -84,6 +86,105 @@ func hostsIn(text string) []string {
 		add(host)
 	}
 	return out
+}
+
+// maxDestinationsPerText bounds the index entries one text writes.
+const maxDestinationsPerText = 100
+
+// found is a destination in a text and the byte offset where it first appears.
+type found struct {
+	value string
+	at    int
+}
+
+// destinationsIn returns the distinct canonical URLs, email addresses and
+// hosts in text with where each first appears, at most
+// maxDestinationsPerText: each URL with its host, then addresses, then the
+// other hosts. An address's domain counts as a host of its own.
+func destinationsIn(text string) []found {
+	var out []found
+	seen := map[string]bool{}
+	add := func(value string, at int) {
+		if value == "" || seen[value] || len(out) >= maxDestinationsPerText {
+			return
+		}
+		seen[value] = true
+		out = append(out, found{value, at})
+	}
+	urls := urlPattern.FindAllStringIndex(text, -1)
+	// inURL keeps the credentials and paths of a URL from reading as an
+	// address or a host of their own.
+	inURL := func(at int) bool {
+		for _, loc := range urls {
+			if loc[0] <= at && at < loc[1] {
+				return true
+			}
+		}
+		return false
+	}
+	for _, loc := range urls {
+		if u, err := url.Parse(text[loc[0]:loc[1]]); err == nil && u.Host != "" {
+			add(canonicalURL(u), loc[0])
+			add(CanonicalHost(u.Hostname()), loc[0])
+		}
+	}
+	for _, loc := range mailPattern.FindAllStringIndex(text, -1) {
+		if !inURL(loc[0]) {
+			add(CanonicalDestination(text[loc[0]:loc[1]]), loc[0])
+		}
+	}
+	for _, loc := range hostPattern.FindAllStringIndex(text, -1) {
+		if !inURL(loc[0]) {
+			add(CanonicalHost(text[loc[0]:loc[1]]), loc[0])
+		}
+	}
+	return out
+}
+
+// CanonicalDestination is the form the first-seen index and the known
+// destinations store: a URL with a lowercase scheme and canonical host and no
+// credentials or fragment, a lowercase email address with a canonical domain,
+// a canonical host, or else the trimmed text as given (a channel, a
+// repository). It returns "" for an empty destination.
+func CanonicalDestination(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if u, err := url.Parse(s); err == nil && u.Scheme != "" && u.Host != "" {
+		if c := canonicalURL(u); c != "" {
+			return c
+		}
+	}
+	if local, domain, ok := strings.Cut(s, "@"); ok && local != "" && !strings.ContainsAny(domain, "@/ ") {
+		if h := CanonicalHost(domain); strings.Contains(h, ".") {
+			return strings.ToLower(local) + "@" + h
+		}
+	}
+	if h := CanonicalHost(s); strings.Contains(h, ".") {
+		return h
+	}
+	return s
+}
+
+// canonicalURL is u without credentials or fragment, with a lowercase scheme
+// and canonical host; "" when the host is not one.
+func canonicalURL(u *url.URL) string {
+	host := CanonicalHost(u.Hostname())
+	if host == "" {
+		return ""
+	}
+	c := *u
+	c.Scheme = strings.ToLower(c.Scheme)
+	c.User = nil
+	c.Fragment, c.RawFragment = "", ""
+	c.Host = host
+	if port := u.Port(); port != "" {
+		c.Host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		c.Host = "[" + host + "]"
+	}
+	return c.String()
 }
 
 // hiddenText decodes the runs of Unicode tag characters in text into the ASCII

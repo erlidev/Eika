@@ -3,7 +3,8 @@ package sentry
 import (
 	"context"
 	"fmt"
-	"slices"
+
+	"github.com/erlidev/eika/internal/sentry/screen"
 )
 
 // DestSource is where a host first appeared in a session
@@ -24,16 +25,36 @@ const (
 	DestModel DestSource = "model"
 )
 
+// Dest is one entry of the first-seen index: a canonical host, URL or address
+// (CanonicalDestination). Content entries also carry the id of the untrusted
+// wrapper the value was in and the screen's score of its window, nil when the
+// text was not scored.
+type Dest struct {
+	Value     string
+	ContentID string
+	Score     *float64
+}
+
+// DestsOf makes entries of plain values, for sources that are not content.
+func DestsOf(values ...string) []Dest {
+	out := make([]Dest, len(values))
+	for i, v := range values {
+		out[i] = Dest{Value: v}
+	}
+	return out
+}
+
 // DestinationLog stores the local destination index. Core supplies it
-// (store.Store implements it). Hosts are canonical (CanonicalHost).
+// (store.Store implements it). Values are canonical (CanonicalDestination).
 type DestinationLog interface {
-	// RecordDestinations notes where hosts appeared in a session. The first
-	// record of a host stays, except that a user record replaces any other: a
-	// host the user typed is theirs whatever a page said before.
-	RecordDestinations(ctx context.Context, session string, hosts []string, src DestSource, name string) error
-	// DestinationSource returns a host's source in a session, and false for a
-	// host with no record.
-	DestinationSource(ctx context.Context, session, host string) (DestSource, bool, error)
+	// RecordDestinations notes where hosts, URLs and addresses appeared in a
+	// session. The first record of a value stays, except that a user record
+	// replaces any other: a value the user typed is theirs whatever a page
+	// said before.
+	RecordDestinations(ctx context.Context, session string, dests []Dest, src DestSource, name string) error
+	// DestinationSource returns a value's source in a session, and false for
+	// a value with no record.
+	DestinationSource(ctx context.Context, session, value string) (DestSource, bool, error)
 	// InheritDestinations copies a session's records to a new child session.
 	InheritDestinations(ctx context.Context, parent, child string) error
 	// KnownHost reports whether a host is known: answered "this was fine", or
@@ -118,8 +139,12 @@ func (g *gate) Observe(ctx context.Context, o Observation) {
 	var err error
 	switch o.Kind {
 	case ObserveUserMessage:
-		if hosts := hostsIn(o.Text); len(hosts) > 0 {
-			err = g.Destinations.RecordDestinations(ctx, o.Session, hosts, DestUser, "user")
+		if found := destinationsIn(o.Text); len(found) > 0 {
+			dests := make([]Dest, len(found))
+			for i, f := range found {
+				dests[i] = Dest{Value: f.value}
+			}
+			err = g.Destinations.RecordDestinations(ctx, o.Session, dests, DestUser, "user")
 		}
 	case ObserveSubagentStart:
 		err = g.Destinations.InheritDestinations(ctx, o.Parent, o.Session)
@@ -129,11 +154,13 @@ func (g *gate) Observe(ctx context.Context, o Observation) {
 	}
 }
 
-// recordIngested notes the hosts in ingested text: the results of a web search
-// as source search, everything else as content. The host of a search result is
-// recorded with it; the host of a fetched page is not, because the page's
-// address already came from the user, a search or the model.
-func (g *gate) recordIngested(ctx context.Context, segs []Segment, texts []string) error {
+// recordIngested notes the hosts, URLs and addresses in ingested text: the
+// results of a web search as source search, everything else (a page, a plugin
+// result) as content, with the wrapper's id and the score of the window each
+// was in. The host of a search result is recorded with it; the host of a
+// fetched page is not, because the page's address already came from the
+// user, a search or the model.
+func (g *gate) recordIngested(ctx context.Context, segs []Segment, texts, ids []string, windows [][]screen.Window) error {
 	if g.Destinations == nil {
 		return nil
 	}
@@ -143,21 +170,47 @@ func (g *gate) recordIngested(ctx context.Context, segs []Segment, texts []strin
 			continue
 		}
 		kind := DestContent
-		hosts := hostsIn(texts[i])
+		var dests []Dest
 		if src.Kind == SourceSearch {
 			kind = DestSearch
-			if host := SourceHost(src); host != "" && !slices.Contains(hosts, host) {
-				hosts = append([]string{host}, hosts...)
+			if host := SourceHost(src); host != "" {
+				dests = append(dests, Dest{Value: host})
 			}
 		}
-		if len(hosts) == 0 {
+		for _, f := range destinationsIn(texts[i]) {
+			if kind == DestSearch && len(dests) > 0 && f.value == dests[0].Value {
+				continue
+			}
+			d := Dest{Value: f.value}
+			if kind == DestContent {
+				d.ContentID = ids[i]
+				d.Score = windowScore(windows[i], f.at)
+			}
+			dests = append(dests, d)
+		}
+		if len(dests) == 0 {
 			continue
 		}
-		if err := g.Destinations.RecordDestinations(ctx, src.Session, hosts, kind, sourceLabel(src)); err != nil {
+		if err := g.Destinations.RecordDestinations(ctx, src.Session, dests, kind, sourceLabel(src)); err != nil {
 			return fmt.Errorf("sentry: record destinations: %w", err)
 		}
 	}
 	return nil
+}
+
+// windowScore is the highest score of the windows that hold byte offset at,
+// 0 when none does, and nil when the text was not scored.
+func windowScore(windows []screen.Window, at int) *float64 {
+	if windows == nil {
+		return nil
+	}
+	var best float64
+	for _, w := range windows {
+		if w.Start <= at && at < w.End {
+			best = max(best, w.Score)
+		}
+	}
+	return &best
 }
 
 // anchored reports whether a destination is anchored for a session on a

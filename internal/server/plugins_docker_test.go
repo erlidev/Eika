@@ -47,10 +47,11 @@ func TestEikaCallsAPluginThroughTheGate(t *testing.T) {
 			providertest.Call("f1", "plugin_find", map[string]any{"plugin": "mail"}),
 			providertest.Call("c1", "plugin_call", map[string]any{"plugin": "mail", "tool": "list"}),
 			providertest.Call("c2", "plugin_call", map[string]any{"plugin": "mail", "tool": "send", "arguments": map[string]any{"to": "x@example.com"}}),
+			providertest.Call("c3", "plugin_call", map[string]any{"plugin": "mail", "tool": "send", "arguments": map[string]any{"to": "ann@example.com"}}),
 		),
 		providertest.Text("done"),
 	)
-	a.postMessage(t, home.ID, "check my mail", "", 202)
+	a.postMessage(t, home.ID, "check my mail and reply to Ann@Example.com", "", 202)
 	a.waitIdle(t, home.ID)
 
 	reqs := p.Requests()
@@ -64,10 +65,10 @@ func TestEikaCallsAPluginThroughTheGate(t *testing.T) {
 			got = append(got, m.Content)
 		}
 	}
-	if len(got) != 3 {
-		t.Fatalf("tool results = %q, want three", got)
+	if len(got) != 4 {
+		t.Fatalf("tool results = %q, want four", got)
 	}
-	results := map[string]string{"f1": got[0], "c1": got[1], "c2": got[2]}
+	results := map[string]string{"f1": got[0], "c1": got[1], "c2": got[2], "c3": got[3]}
 	if !strings.Contains(results["f1"], `"to"`) {
 		t.Errorf("plugin_find = %q, want the send schema", results["f1"])
 	}
@@ -77,7 +78,15 @@ func TestEikaCallsAPluginThroughTheGate(t *testing.T) {
 	if r := results["c2"]; !strings.HasPrefix(r, "Blocked: ") {
 		t.Errorf("send to a new address = %q, want it blocked until approvals exist", r)
 	}
-	if strings.Join(calls, ",") != "list" {
-		t.Errorf("the plugin ran %v, want only list", calls)
+	// A recipient the user named is anchored: the send runs, and it is known
+	// from then on.
+	if r := results["c3"]; !strings.Contains(r, "send ran") {
+		t.Errorf("send to the address the user named = %q, want it run", r)
+	}
+	if strings.Join(calls, ",") != "list,send" {
+		t.Errorf("the plugin ran %v, want list then the send to Ann", calls)
+	}
+	if known, err := a.store.KnownPluginDestination(ctx, "mail", "send", "ann@example.com"); err != nil || !known {
+		t.Errorf("Ann's address known = %v, %v", known, err)
 	}
 }

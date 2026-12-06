@@ -58,7 +58,7 @@ func decideAs(g sentry.Gate, p sentry.Principal, kind sentry.Kind, name, args st
 func TestAHeldRunBlocksOnlyOutboundActionsToDestinationsThatAreNotAnchored(t *testing.T) {
 	ctx := context.Background()
 	dest := newDestLog()
-	_ = dest.RecordDestinations(ctx, "s1", []string{"typed.example"}, sentry.DestUser, "")
+	_ = dest.RecordDestinations(ctx, "s1", sentry.DestsOf("typed.example"), sentry.DestUser, "")
 	got := &tripped{}
 	settings := allOn()
 	settings.BlockedLimit = 100
@@ -175,7 +175,7 @@ func TestAHeldRunsHostsDoNotBecomeKnown(t *testing.T) {
 func TestLiftedRefusesAToldHostAfterASensitiveReadAndHoldsTheRun(t *testing.T) {
 	ctx := context.Background()
 	dest := newDestLog()
-	_ = dest.RecordDestinations(ctx, "s1", []string{"told.example"}, sentry.DestContent, "")
+	_ = dest.RecordDestinations(ctx, "s1", sentry.DestsOf("told.example"), sentry.DestContent, "")
 	got := &tripped{}
 	g := tripGate(t, allOn(), dest, withTripped(got))
 	p := func(run string) sentry.Principal { return sentry.Principal{Session: "s1", Run: run, Computer: "cx"} }

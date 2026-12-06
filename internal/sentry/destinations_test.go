@@ -19,10 +19,11 @@ func newDestLog() *destLog {
 	return &destLog{seen: map[string]sentry.DestSource{}, known: map[string]bool{}}
 }
 
-func (d *destLog) RecordDestinations(_ context.Context, session string, hosts []string, src sentry.DestSource, _ string) error {
+func (d *destLog) RecordDestinations(_ context.Context, session string, dests []sentry.Dest, src sentry.DestSource, _ string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for _, h := range hosts {
+	for _, dest := range dests {
+		h := dest.Value
 		if old, ok := d.seen[session+"/"+h]; !ok || (src == sentry.DestUser && old != sentry.DestUser) {
 			d.seen[session+"/"+h] = src
 		}

@@ -3540,3 +3540,18 @@ One open change per text keeps a server that flips between two versions from
 filling the Inbox. Screening runs in the background so a listing never waits
 on the guard; a screen that is down leaves the score null rather than
 blocking.
+
+## Plugin destinations and grants (P11-05)
+
+The first-seen index records URLs and email addresses beside hosts, because a
+plugin's destination is usually an address, not a host. Other destinations (a
+channel, a repository) are not extracted from text: a pattern for them would
+match ordinary words, so they are anchored only once known or granted. A
+`known` tool that sends to an address the user typed becomes known for that
+tool, so a later send there needs nothing, even after the conversation that
+named it. Known destinations and grants are per server id with a cascade, not
+per name: a plugin deleted and added again under the same name starts with
+none. A grant matches its argument's value exactly; a near match is a new
+value and asks. A content record keeps its wrapper's id and window score so a
+card can say which page an address came from and how suspect that page was.
+

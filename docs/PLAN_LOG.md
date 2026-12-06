@@ -3188,3 +3188,11 @@ background, and keeps working; "Seen" adopts the new text. Routes:
 `POST /api/inbox/plugins/{id}/seen`. The stale stdio "needs a computer" guard
 on resources and prompts is gone from the page.
 
+## P11-05: First-seen index for addresses, known destinations, grants
+
+The index records URLs and email addresses beside hosts (migration 0047
+renames `destinations.host` to `destination`) and keeps a content record's
+wrapper id and score. `plugin_destinations` and `plugin_grants` stand in for
+an ask; a `known` tool sends to an address the user named and records it. Test:
+the plugin gate test sends to a typed address and the store keeps it known.
+

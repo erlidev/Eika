@@ -116,7 +116,7 @@ func (g *gate) Ingest(ctx context.Context, segs []Segment) ([]Ingested, error) {
 			return nil, err
 		}
 	}
-	if err := g.recordIngested(ctx, segs, texts); err != nil {
+	if err := g.recordIngested(ctx, segs, texts, ids, windows); err != nil {
 		return nil, err
 	}
 	out := make([]Ingested, len(segs))

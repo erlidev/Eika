@@ -65,7 +65,7 @@ func TestFollowedStopsAFetchOfAWatchedHost(t *testing.T) {
 
 func TestCarriedOutNeedsPrivateTextAndAHostThatIsNotAnchored(t *testing.T) {
 	dest := newDestLog()
-	_ = dest.RecordDestinations(context.Background(), "s1", []string{"typed.example"}, sentry.DestUser, "")
+	_ = dest.RecordDestinations(context.Background(), "s1", sentry.DestsOf("typed.example"), sentry.DestUser, "")
 	g := tripGate(t, &trip.Settings{CarriedOut: true, BlockedLimit: 10}, dest)
 	g.Observe(context.Background(), sentry.Observation{Kind: sentry.ObservePrivateRead, Session: "s1", Text: privateNote})
 	carrying := "/?q=" + url.QueryEscape(privateNote)

@@ -17,3 +17,12 @@ func EgressCountOf(g Gate, run, host string) (connections int, sent, received in
 func OutboundText(name, args string) []string {
 	return outbound(Action{Kind: KindTool, Name: name, Args: []byte(args)})
 }
+
+// DestinationsIn exposes the values the index records from a text.
+func DestinationsIn(text string) []string {
+	var out []string
+	for _, f := range destinationsIn(text) {
+		out = append(out, f.value)
+	}
+	return out
+}

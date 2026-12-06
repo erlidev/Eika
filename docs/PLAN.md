@@ -771,7 +771,7 @@ otherwise.
 
 ### Stage B: approvals and what stands in for them
 
-- [ ] **P11-05**: The first-seen index (`design/sentry.md` 3): URLs and addresses
+- [x] **P11-05**: The first-seen index (`design/sentry.md` 3): URLs and addresses
       beside hosts; `content` records the window's id and score; plugin results
       recorded as content; known destinations (`plugin`, `tool`, destination) and
       grants (`plugin`, `tool`, argument, value); "anchored" for a plugin
