@@ -33,16 +33,13 @@ const (
 const (
 	// KindHTTP is a remote server the harness connects to.
 	KindHTTP = "http"
-	// KindStdio is a command started in the computer of each session
-	// that uses it.
+	// KindStdio is a command the launcher starts in the plugin computer,
+	// which every session shares and no agent can reach.
 	KindStdio = "stdio"
 )
 
 // ErrDisabled reports a server the user turned off.
 var ErrDisabled = errors.New("the server is turned off")
-
-// ErrNeedsComputer reports a stdio server asked for outside a computer.
-var ErrNeedsComputer = errors.New("a stdio server runs in a computer, and none was given")
 
 // ServerConfig is one server the user configured, with its secrets open.
 type ServerConfig struct {
@@ -99,13 +96,13 @@ type Command struct {
 	Env  []string
 }
 
-// Launcher starts a stdio server's process where the harness runs agent
-// processes: in a computer.
+// Launcher starts a stdio server's process: for Eika, in the plugin
+// computer, which it starts first when it is stopped.
 type Launcher interface {
-	// Launch starts cmd in a running computer. Writes reach the process's
+	// Launch starts cmd. Writes reach the process's
 	// stdin, reads come from its stdout, and Close ends it. Every line it
 	// writes to stderr is passed to stderr.
-	Launch(ctx context.Context, computerID string, cmd Command, stderr func(string)) (io.ReadWriteCloser, error)
+	Launch(ctx context.Context, cmd Command, stderr func(string)) (io.ReadWriteCloser, error)
 }
 
 // Options configure a Pool.
@@ -161,8 +158,6 @@ type LogLine struct {
 type Status struct {
 	State string
 	Error string
-	// Computers are where a stdio server is running.
-	Computers []string
 }
 
 // NewPool returns a pool over the configured servers. Start connects the
@@ -211,7 +206,7 @@ func (p *Pool) Close() {
 	p.mu.Unlock()
 	p.stop()
 	for _, s := range servers {
-		for _, c := range s.takeConns("") {
+		if c := s.takeConn(); c != nil {
 			c.close()
 		}
 	}
@@ -226,7 +221,7 @@ func (p *Pool) Changed(ctx context.Context, id string) {
 		p.log.Error("reload mcp server", "server_id", id, "error", err)
 		return
 	}
-	for _, c := range s.takeConns("") {
+	if c := s.takeConn(); c != nil {
 		c.close()
 	}
 	s.mu.Lock()
@@ -253,7 +248,7 @@ func (p *Pool) Removed(id string) {
 	p.mu.Unlock()
 	name := ""
 	if s != nil {
-		for _, c := range s.takeConns("") {
+		if c := s.takeConn(); c != nil {
 			c.close()
 		}
 		s.mu.Lock()
@@ -263,9 +258,9 @@ func (p *Pool) Removed(id string) {
 	p.emitState(id, name, Status{State: StateRemoved})
 }
 
-// StopComputer ends the stdio servers running in a computer that is
-// stopping, whose processes are about to end with it.
-func (p *Pool) StopComputer(computerID string) {
+// StopStdio ends the connections to the stdio servers, whose processes end
+// with the plugin computer that is stopping.
+func (p *Pool) StopStdio() {
 	p.mu.Lock()
 	servers := make([]*server, 0, len(p.servers))
 	for _, s := range p.servers {
@@ -273,40 +268,30 @@ func (p *Pool) StopComputer(computerID string) {
 	}
 	p.mu.Unlock()
 	for _, s := range servers {
-		conns := s.takeConns(computerID)
-		for _, c := range conns {
-			c.close()
+		s.mu.Lock()
+		stdio := s.kind == KindStdio
+		s.mu.Unlock()
+		if !stdio {
+			continue
 		}
-		if len(conns) > 0 {
+		if c := s.takeConn(); c != nil {
+			c.close()
 			p.emit(s)
 		}
 	}
 }
 
-// Reconnect drops a server's connection and connects it again, in the given
-// computer for a stdio server. It returns once the attempt finished.
-func (p *Pool) Reconnect(ctx context.Context, id, computerID string) error {
-	s, cfg, err := p.lookup(ctx, id)
+// Reconnect drops a server's connection and connects it again. It returns
+// once the attempt finished.
+func (p *Pool) Reconnect(ctx context.Context, id string) error {
+	s, _, err := p.lookup(ctx, id)
 	if err != nil {
 		return err
 	}
-	key := ""
-	if cfg.Kind == KindStdio {
-		key = computerID
-	}
-	s.mu.Lock()
-	var old *conn
-	if key == "" {
-		old, s.remote = s.remote, nil
-	} else {
-		old = s.local[key]
-		delete(s.local, key)
-	}
-	s.mu.Unlock()
-	if old != nil {
+	if old := s.takeConn(); old != nil {
 		old.close()
 	}
-	_, err = p.connection(ctx, id, computerID, true)
+	_, err = p.connection(ctx, id, true)
 	return err
 }
 

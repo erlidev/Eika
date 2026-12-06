@@ -96,14 +96,10 @@ export function useDeleteMCPServer(): UseMutationResult<void, Error, string> {
 }
 
 /** useConnectMCPServer connects a server again, in a computer for a stdio one. */
-export function useConnectMCPServer(): UseMutationResult<
-  MCPServerDetails,
-  Error,
-  { id: string; computerId?: string }
-> {
+export function useConnectMCPServer(): UseMutationResult<MCPServerDetails, Error, { id: string }> {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, computerId }) => connectMCPServer(id, computerId),
+    mutationFn: ({ id }) => connectMCPServer(id),
     onSuccess: async (details) => {
       client.setQueryData(queryKeys.mcpServer(details.server.id), details);
       await refresh(client);
@@ -143,10 +139,10 @@ export function useSignOutMCPServer(): UseMutationResult<void, Error, string> {
 export function useReadMCPResource(): UseMutationResult<
   ContentDetail[],
   Error,
-  { id: string; uri: string; computerId?: string }
+  { id: string; uri: string }
 > {
   return useMutation({
-    mutationFn: ({ id, uri, computerId }) => readMCPResource(id, uri, computerId),
+    mutationFn: ({ id, uri }) => readMCPResource(id, uri),
   });
 }
 
@@ -154,9 +150,9 @@ export function useReadMCPResource(): UseMutationResult<
 export function useGetMCPPrompt(): UseMutationResult<
   MCPPromptResult,
   Error,
-  { id: string; name: string; args: Record<string, string>; computerId?: string }
+  { id: string; name: string; args: Record<string, string> }
 > {
   return useMutation({
-    mutationFn: ({ id, name, args, computerId }) => getMCPPrompt(id, name, args, computerId),
+    mutationFn: ({ id, name, args }) => getMCPPrompt(id, name, args),
   });
 }

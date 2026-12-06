@@ -121,7 +121,7 @@ func newAPI(t *testing.T) *api {
 	}
 	// The pool closes after the server, whose runs call its tools, so its
 	// cleanup is registered first.
-	a.mcp = server.NewMCP(testConfig(), st, secrets, a.host, bus, testLogger())
+	a.mcp = server.NewMCP(testConfig(), st, secrets, func() *server.Server { return a.Server }, bus, testLogger())
 	t.Cleanup(a.mcp.Close)
 	a.deps = server.Deps{
 		Store:     st,

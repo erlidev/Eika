@@ -174,7 +174,7 @@ var routeWire = map[string]wire{
 	"GET /api/mcp/servers/{id}":                  {status: http.StatusOK, response: mcpServerDetails{}},
 	"PATCH /api/mcp/servers/{id}":                {status: http.StatusOK, request: updateMCPServerRequest{}, response: mcpServerBody{}},
 	"DELETE /api/mcp/servers/{id}":               {status: http.StatusNoContent},
-	"POST /api/mcp/servers/{id}/connect":         {status: http.StatusOK, request: mcpComputerRequest{}, response: mcpServerDetails{}},
+	"POST /api/mcp/servers/{id}/connect":         {status: http.StatusOK, response: mcpServerDetails{}},
 	"POST /api/mcp/servers/{id}/authorize":       {status: http.StatusOK, request: authorizeRequest{}, response: authorizeResponse{}},
 	"DELETE /api/mcp/servers/{id}/authorization": {status: http.StatusNoContent},
 	"POST /api/mcp/servers/{id}/resources/read":  {status: http.StatusOK, request: readResourceRequest{}, response: readResourceResponse{}},

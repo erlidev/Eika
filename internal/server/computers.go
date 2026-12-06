@@ -117,17 +117,14 @@ func notRunning(cx store.Computer, state computer.State) error {
 	return conflictf("computer %s is %s, not running", cx.ID, state)
 }
 
-// stopRunsIn aborts every run in a computer, then ends the stdio MCP servers
-// running there, before the container goes away under them. It detaches from
+// stopRunsIn aborts every run in a computer before the container goes away
+// under them. It detaches from
 // the request that asked for it: a run left going would keep writing through
 // an executor that no longer has a container behind it.
 func (f *computerFleet) stopRunsIn(ctx context.Context, cx store.Computer) {
 	ctx, cancel := teardown(ctx)
 	defer cancel()
 	f.runs.stopSessionsOf(ctx, f.deps.Store, cx.ID)
-	if f.deps.MCP != nil {
-		f.deps.MCP.StopComputer(cx.ID)
-	}
 }
 
 // teardown detaches a context from the request that carried it, keeping a

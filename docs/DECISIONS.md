@@ -3483,3 +3483,17 @@ locks, and `Server` is the composition root plus the HTTP adapters.
   (`encodedEvents`, a few recent events keyed by the event's identity). The
   cleaner home for this is the bus itself, where each subscriber would be
   handed the encoded form; that waits until the event package is free to change.
+
+## Plugin computer (P11-01)
+
+Stdio MCP servers run in one private computer, `eika.role=plugin`, made like
+the memory computer (id in `plugin_computer`, migration 0044, no computers
+row), instead of in each session's computer. A server's environment usually
+holds a token; in a session's computer the agent's `bash` could read it from
+`/proc`. One process per server serves every session, so the pool keys a
+stdio connection like a remote one and the API's `computer_id` arguments are
+gone. The computer has public egress through the proxy (servers reach their
+services and package registries; netguard and the blocklist still apply), 512
+MiB, since the host is small, and is not stopped when idle, because the
+connections in it stay open. Its volume holds only package caches and is not
+backed up.

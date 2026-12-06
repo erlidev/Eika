@@ -457,7 +457,7 @@ func (p *Pool) CompleteAuthorization(ctx context.Context, cb Callback) (string, 
 	s.challenge = nil
 	s.mu.Unlock()
 	s.addLog("eika", "info", "authorized by "+meta.Issuer)
-	if err := p.Reconnect(ctx, f.serverID, ""); err != nil {
+	if err := p.Reconnect(ctx, f.serverID); err != nil {
 		s.addLog("eika", "warning", "authorized, but the connection failed: "+err.Error())
 	}
 	return f.serverID, nil
@@ -489,7 +489,7 @@ func (p *Pool) SignOut(ctx context.Context, id string) error {
 	}
 	p.cacheToken(s, creds)
 	s.addLog("eika", "info", "signed out")
-	for _, c := range s.takeConns("") {
+	if c := s.takeConn(); c != nil {
 		c.close()
 	}
 	p.emit(s)

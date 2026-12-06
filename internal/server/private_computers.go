@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,11 +18,13 @@ import (
 	"github.com/erlidev/eika/internal/skill/volume"
 )
 
-// privateComputer is one of the two computers that have no row in computers
-// and that no agent run is given: the memory computer and the skills
-// installer. Each has an id generated once per install and recorded in the
-// store, which names its container and volume, and sits on the internal
-// sandbox network with egress none and one core, 256 MiB and 256 processes.
+// privateComputer is one of the computers that have no row in computers and
+// that no agent run is given: the memory computer, the skills installer and
+// the plugin computer. Each has an id generated once per install and recorded
+// in the store, which names its container and volume, and sits on the internal
+// sandbox network with one core and 256 processes. The memory computer and the
+// installer have 256 MiB and egress none; the plugin computer has more memory
+// and public egress through the proxy (EgressPolicy).
 // The type owns how such a computer is made and found; what runs in it is
 // its host's business.
 type privateComputer struct {
@@ -34,6 +37,8 @@ type privateComputer struct {
 	// ensureID returns the recorded id, recording a new one the first time,
 	// and lookupID returns it without recording.
 	ensureID, lookupID func(context.Context) (string, error)
+	// memory is the computer's memory limit in bytes; zero means 256 MiB.
+	memory int64
 
 	// mu makes ensure take turns.
 	mu sync.Mutex
@@ -172,7 +177,7 @@ func (p *privateComputer) ensure(ctx context.Context) (computer.Computer, error)
 			Root:  p.root,
 			Role:  p.role,
 			Confinement: computer.Confinement{
-				Limits:  computer.Limits{CPUs: 1, MemoryBytes: 256 << 20, PIDs: 256},
+				Limits:  computer.Limits{CPUs: 1, MemoryBytes: cmp.Or(p.memory, 256<<20), PIDs: 256},
 				Proxied: true,
 			},
 		}); err != nil {

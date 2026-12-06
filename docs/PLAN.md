@@ -750,7 +750,7 @@ otherwise.
 
 ### Stage A: first testable build, Eika reads a plugin
 
-- [ ] **P11-01**: The plugin computer. Stdio servers run in one shared computer
+- [x] **P11-01**: The plugin computer. Stdio servers run in one shared computer
       labelled `eika.role=plugin`, ensured on demand, that no agent tool can
       target and no run is given. `mcpLauncher` starts them there; the pool keeps
       one connection per stdio server, not one per session computer.
@@ -1023,7 +1023,7 @@ and `design/sentry.md` sections 3 ("The first-seen index") and 7.
       `search`, `content` with its window's score, or `model`), written by ingest
       and by `Gate.Observe` on user messages, inherited by subagents, and the
       rule for "anchored".
-- [ ] Stdio servers run in one shared plugin computer, labelled `eika.role=plugin`,
+- [x] Stdio servers run in one shared plugin computer, labelled `eika.role=plugin`,
       that no agent tool can target. The MCP launcher (`server/mcp_pool.go`) starts
       them there.
 - [ ] Catalog in `eika`'s preamble, and the tools `plugin_find` and `plugin_call`,

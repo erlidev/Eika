@@ -80,7 +80,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, opts Options)
 	}
 	// The pool closes after the server, whose runs call its tools, and
 	// before the store it reads.
-	pool := NewMCP(cfg, st, secrets, host, bus, log)
+	pool := NewMCP(cfg, st, secrets, func() *Server { return s }, bus, log)
 	defer pool.Close()
 	// The proxy asks the server for a computer's policy, and the server
 	// reports what the proxy refused, so the proxy reaches the server

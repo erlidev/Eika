@@ -480,13 +480,13 @@ export function deleteMCPServer(id: string): Promise<void> {
 }
 
 /**
- * connectMCPServer drops a server's connection and connects again, in the
- * computer for a stdio server, and answers with how that went.
+ * connectMCPServer drops a server's connection and connects again, and
+ * answers with how that went.
  */
-export function connectMCPServer(id: string, computerId?: string): Promise<MCPServerDetails> {
+export function connectMCPServer(id: string): Promise<MCPServerDetails> {
   return request<MCPServerDetails>(`/api/mcp/servers/${encodeURIComponent(id)}/connect`, {
     method: "POST",
-    body: computerId === undefined ? {} : { computer_id: computerId },
+    body: {},
   });
 }
 
@@ -516,16 +516,12 @@ export function signOutMCPServer(id: string): Promise<void> {
 }
 
 /** readMCPResource reads one resource of a server. */
-export async function readMCPResource(
-  id: string,
-  uri: string,
-  computerId?: string,
-): Promise<ContentDetail[]> {
+export async function readMCPResource(id: string, uri: string): Promise<ContentDetail[]> {
   const body = await request<{ contents: ContentDetail[] | null }>(
     `/api/mcp/servers/${encodeURIComponent(id)}/resources/read`,
     {
       method: "POST",
-      body: { uri, ...(computerId === undefined ? {} : { computer_id: computerId }) },
+      body: { uri },
     },
   );
   return body.contents ?? [];
@@ -536,15 +532,10 @@ export function getMCPPrompt(
   id: string,
   name: string,
   args: Record<string, string>,
-  computerId?: string,
 ): Promise<MCPPromptResult> {
   return request<MCPPromptResult>(`/api/mcp/servers/${encodeURIComponent(id)}/prompts/get`, {
     method: "POST",
-    body: {
-      name,
-      arguments: args,
-      ...(computerId === undefined ? {} : { computer_id: computerId }),
-    },
+    body: { name, arguments: args },
   });
 }
 

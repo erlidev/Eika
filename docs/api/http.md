@@ -1132,14 +1132,12 @@ Removes the server, its credentials, and its connections, and emits
 
 ### `POST /api/mcp/servers/{id}/connect`
 
-`{"computer_id": string}`, where the computer is where a `stdio` server
-runs and is ignored for an `http` one; send `{}` for an `http` server. Drops
-the server's connection there and connects again, waiting for the attempt.
+No body. Drops the server's connection and connects again, waiting for the
+attempt; a `stdio` server starts in the plugin computer.
 `200` with `MCPServerDetails`, whatever the attempt came to: a server that
 did not connect says why in `server.state`, `server.error`, and `logs`.
-`400` for a `stdio` server without a computer, `404` for an unknown server
-or computer, `409` for a server that is off or a computer that is not
-running.
+`404` for an unknown server, `409` for a server that is off, `400` when the
+plugin computer cannot start on this host.
 
 ### `POST /api/mcp/servers/{id}/authorize`
 
@@ -1188,15 +1186,14 @@ registered client is kept for the next authorization. `204`.
 
 ### `POST /api/mcp/servers/{id}/resources/read`
 
-`{"uri": string, "computer_id": string}`, where `computer_id` is only for
-a `stdio` server. Reads one resource. `200` with
+`{"uri": string}`. Reads one resource. `200` with
 `{"contents": [ContentDetail]}`, each of type `resource`. `400` with the
 server's message when it refuses; an `http` server that is not connected is
 connected first.
 
 ### `POST /api/mcp/servers/{id}/prompts/get`
 
-`{"name": string, "arguments": {string: string}, "computer_id": string}`.
+`{"name": string, "arguments": {string: string}}`.
 Renders a prompt. `200` with `{"description": string, "messages":
 [{"role": "user" or "assistant", "content": ContentDetail}]}`; `400` with
 the server's message when it refuses.
@@ -1240,7 +1237,6 @@ which an authorization server fetches to learn who Eika is. Served only when
 | `oauth_client_secret_set` | boolean | That client has a secret stored. |
 | `state` | string | `disabled`, `idle` (not connected, nothing failed), `connecting`, `connected`, `unauthorized` (it needs OAuth authorization), or `error`. A `stdio` server is `connected` while it runs in any computer. |
 | `error` | string, optional | Why it is `unauthorized` or in `error`. |
-| `computers` | string array | The computers a `stdio` server runs in now. |
 | `created_at`, `updated_at` | time | When it was made and last changed. |
 
 ### MCPServerDetails

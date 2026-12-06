@@ -35,10 +35,8 @@ type mcpServerBody struct {
 	OAuthClientSecretSet bool   `json:"oauth_client_secret_set"`
 	// State is disabled, idle, connecting, connected, unauthorized, or
 	// error; Error says why it is in the last two.
-	State string `json:"state"`
-	Error string `json:"error,omitempty"`
-	// Computers are where a stdio server is running now.
-	Computers []string  `json:"computers"`
+	State     string    `json:"state"`
+	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -250,12 +248,6 @@ type updateMCPServerRequest struct {
 	OAuthClientSecret *string `json:"oauth_client_secret"`
 }
 
-// mcpComputerRequest is the body of POST /api/mcp/servers/{id}/connect:
-// the computer a stdio server connects in, empty for a remote server.
-type mcpComputerRequest struct {
-	ComputerID string `json:"computer_id"`
-}
-
 // authorizeRequest is the body of POST /api/mcp/servers/{id}/authorize.
 type authorizeRequest struct {
 	// RedirectURI is the frontend's /mcp/callback on the address the
@@ -290,8 +282,7 @@ type oauthCallbackResponse struct {
 // readResourceRequest is the body of POST
 // /api/mcp/servers/{id}/resources/read.
 type readResourceRequest struct {
-	URI        string `json:"uri"`
-	ComputerID string `json:"computer_id"`
+	URI string `json:"uri"`
 }
 
 // readResourceResponse is the body POST /api/mcp/servers/{id}/resources/read
@@ -302,9 +293,8 @@ type readResourceResponse struct {
 
 // getPromptRequest is the body of POST /api/mcp/servers/{id}/prompts/get.
 type getPromptRequest struct {
-	Name       string            `json:"name"`
-	Arguments  map[string]string `json:"arguments"`
-	ComputerID string            `json:"computer_id"`
+	Name      string            `json:"name"`
+	Arguments map[string]string `json:"arguments"`
 }
 
 // elicitationAnswerRequest is the body of POST
@@ -331,7 +321,6 @@ func (s *Server) asMCPServer(row store.MCPServer) mcpServerBody {
 		DisabledTools:        textList(row.DisabledTools),
 		OAuthClientID:        row.OAuthClientID,
 		OAuthClientSecretSet: len(row.OAuthClientSecret) > 0,
-		Computers:            []string{},
 		CreatedAt:            row.CreatedAt,
 		UpdatedAt:            row.UpdatedAt,
 	}
@@ -346,7 +335,6 @@ func (s *Server) asMCPServer(row store.MCPServer) mcpServerBody {
 	if !row.Enabled {
 		body.State, body.Error = mcp.StateDisabled, ""
 	}
-	body.Computers = append(body.Computers, st.Computers...)
 	return body
 }
 
@@ -366,7 +354,6 @@ func (s *Server) asMCPDetails(row store.MCPServer, d mcp.Details) mcpServerDetai
 	}
 	// The details are one snapshot: the state beside the lists they explain.
 	out.Server.State, out.Server.Error = d.State, d.Error
-	out.Server.Computers = append([]string{}, d.Computers...)
 	if info := d.Catalog.Info; info.Era != "" {
 		out.Connection = &mcpConnectionBody{
 			Era:               string(info.Era),

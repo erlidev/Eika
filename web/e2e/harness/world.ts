@@ -617,7 +617,6 @@ export class WorldBuilder {
         oauth_client_id: "",
         oauth_client_secret_set: false,
         state: "idle",
-        computers: [],
         created_at: minutesAgo(300),
         updated_at: minutesAgo(300),
         ...server,

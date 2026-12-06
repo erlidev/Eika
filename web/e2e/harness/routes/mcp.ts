@@ -10,7 +10,7 @@ import { fail, ok, str, strings } from "./context.ts";
 import type { Reply, RouteContext } from "./context.ts";
 
 export function mcpRoutes(ctx: RouteContext): void {
-  const { w, on, now, running } = ctx;
+  const { w, on, now } = ctx;
   const mcpNamePattern = /^[A-Za-z0-9-]+(_[A-Za-z0-9-]+)*$/;
   const mcpServer = (id: string | undefined) => {
     const row = w.mcpServers.find((d) => d.server.id === id);
@@ -96,7 +96,6 @@ export function mcpRoutes(ctx: RouteContext): void {
         oauth_client_id: str(body.oauth_client_id),
         oauth_client_secret_set: str(body.oauth_client_secret) !== "",
         state: "idle",
-        computers: [],
         created_at: now(),
         updated_at: now(),
       },
@@ -164,7 +163,6 @@ export function mcpRoutes(ctx: RouteContext): void {
     }
     if (!s.enabled) {
       s.state = "disabled";
-      s.computers = [];
     } else if (s.kind === "http") {
       connectHTTP(d);
     } else if (s.state === "disabled") {
@@ -180,19 +178,12 @@ export function mcpRoutes(ctx: RouteContext): void {
     mcpChanged(d, "removed");
     return { status: 204 };
   });
-  on("POST", "/api/mcp/servers/{id}/connect", ({ params, body }) => {
+  on("POST", "/api/mcp/servers/{id}/connect", ({ params }) => {
     const d = mcpServer(params[0]);
     if ("status" in d) return d;
     if (!d.server.enabled) return fail(409, "conflict", "the server is off");
     if (d.server.kind === "stdio") {
-      const id = str(body.computer_id);
-      if (id === "") {
-        return fail(400, "invalid_request", "a stdio server runs in a computer: name one");
-      }
-      const cx = running(id);
-      if ("status" in cx) return cx;
       d.server.state = "connected";
-      d.server.computers = [...new Set([...(d.server.computers ?? []), cx.id])];
     } else {
       connectHTTP(d);
     }

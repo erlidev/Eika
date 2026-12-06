@@ -1,6 +1,6 @@
 /** Wire types for MCP servers, their contents, sign-in, and elicitations. */
 
-/** MCPServerKind is how an MCP server is reached: over HTTP, or as a process in a computer. */
+/** MCPServerKind is how an MCP server is reached: over HTTP, or as a process in the plugin computer. */
 export type MCPServerKind = "http" | "stdio";
 
 /** MCPServerState is where an MCP server's connection stands. */
@@ -30,8 +30,6 @@ export type MCPServer = {
   state: MCPServerState;
   /** error says why the server is unauthorized or in error. */
   error?: string;
-  /** computers are where a stdio server runs now. */
-  computers: string[] | null;
   created_at: string;
   updated_at: string;
 };

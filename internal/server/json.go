@@ -159,7 +159,7 @@ func statusOf(err error) (int, string) {
 	case errors.Is(err, store.ErrConflict), errors.Is(err, mcp.ErrDisabled):
 		return http.StatusConflict, codeConflict
 	case errors.Is(err, store.ErrInvalidInstructions), errors.Is(err, store.ErrInvalidProject), errors.Is(err, builtin.ErrBadAnswer), errors.Is(err, mcp.ErrBadElicitationAnswer),
-		errors.Is(err, mcp.ErrNeedsComputer), errors.Is(err, computer.ErrNoEgressControl):
+		errors.Is(err, computer.ErrNoEgressControl):
 		return http.StatusBadRequest, codeInvalidRequest
 	default:
 		return http.StatusInternalServerError, codeInternal

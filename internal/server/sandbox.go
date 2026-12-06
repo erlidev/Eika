@@ -81,6 +81,15 @@ func (f *computerFleet) EgressPolicy(ctx context.Context, id string) (egress.Pol
 		}
 		return egress.Policy{Token: token, Mode: egress.ModeNone}, nil
 	}
+	if f.plugins != nil && f.plugins.computer.is(ctx, id) {
+		// Stdio plugins reach their services and package registries, through
+		// the proxy, so netguard and the blocklist still apply.
+		token, err := f.proxyToken(ctx, id)
+		if err != nil {
+			return egress.Policy{}, err
+		}
+		return egress.Policy{Token: token, Mode: egress.ModePublic}, nil
+	}
 	cx, err := f.deps.Store.Computer(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {

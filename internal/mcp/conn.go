@@ -11,7 +11,6 @@ import (
 
 // conn is one connection and what it serves.
 type conn struct {
-	computer string
 	// ready is closed when connecting finished, one way or the other;
 	// cancelOpen ends a connection attempt that is no longer wanted.
 	ready      chan struct{}
@@ -50,7 +49,7 @@ func (p *Pool) connectInBackground(s *server) {
 		defer p.wg.Done()
 		ctx, cancel := context.WithTimeout(p.ctx, 2*requestTimeout)
 		defer cancel()
-		if _, err := p.connection(ctx, s.id, "", false); err != nil && !errors.Is(err, context.Canceled) {
+		if _, err := p.connection(ctx, s.id, false); err != nil && !errors.Is(err, context.Canceled) {
 			p.log.Info("mcp server not connected", "server_id", s.id, "error", err)
 		}
 	}()
@@ -59,7 +58,7 @@ func (p *Pool) connectInBackground(s *server) {
 // connection returns a live connection to a server, connecting when there
 // is none. A connection that failed recently is not tried again unless
 // retry says so, so a server that is down costs each run nothing.
-func (p *Pool) connection(ctx context.Context, id, computerID string, retry bool) (*conn, error) {
+func (p *Pool) connection(ctx context.Context, id string, retry bool) (*conn, error) {
 	s, cfg, err := p.lookup(ctx, id)
 	if err != nil {
 		return nil, err
@@ -67,15 +66,8 @@ func (p *Pool) connection(ctx context.Context, id, computerID string, retry bool
 	if !cfg.Enabled {
 		return nil, ErrDisabled
 	}
-	key := ""
-	if cfg.Kind == KindStdio {
-		if computerID == "" {
-			return nil, ErrNeedsComputer
-		}
-		key = computerID
-	}
 	s.mu.Lock()
-	c := s.connFor(key)
+	c := s.conn
 	switch {
 	case c == nil:
 	case !c.finished():
@@ -91,9 +83,9 @@ func (p *Pool) connection(ctx context.Context, id, computerID string, retry bool
 	fresh := c == nil
 	var openCtx context.Context
 	if fresh {
-		c = &conn{computer: key, ready: make(chan struct{}), attempted: time.Now()}
+		c = &conn{ready: make(chan struct{}), attempted: time.Now()}
 		openCtx, c.cancelOpen = context.WithTimeout(p.ctx, 2*requestTimeout)
-		s.setConn(key, c)
+		s.conn = c
 	}
 	s.mu.Unlock()
 	if fresh {
@@ -134,14 +126,14 @@ func (p *Pool) open(ctx context.Context, s *server, c *conn, cfg ServerConfig) {
 		Notify: func(method string, params json.RawMessage) { p.notified(s, c, method, params) },
 		Closed: func(err error) { p.dropped(s, c, err) },
 	}
-	client, err := p.dial(ctx, s, c, cfg, handlers)
+	client, err := p.dial(ctx, s, cfg, handlers)
 	if err != nil {
 		p.failed(s, c, err)
 		return
 	}
 	lists := p.catalog(ctx, client)
 	s.mu.Lock()
-	current := s.connFor(c.computer) == c
+	current := s.conn == c
 	if current {
 		c.client, c.lists = client, lists
 		s.catalog = lists
@@ -157,7 +149,7 @@ func (p *Pool) open(ctx context.Context, s *server, c *conn, cfg ServerConfig) {
 		return
 	}
 	info := client.Info()
-	s.addLog("eika", "info", fmt.Sprintf("connected: %s %s over %s%s", info.Era, info.Version, info.Transport, where(c.computer)))
+	s.addLog("eika", "info", fmt.Sprintf("connected: %s %s over %s", info.Era, info.Version, info.Transport))
 	if client.listens() {
 		listenCtx, stopListening := context.WithCancel(p.ctx)
 		c.stopListening = stopListening
@@ -173,8 +165,8 @@ func (p *Pool) open(ctx context.Context, s *server, c *conn, cfg ServerConfig) {
 
 // dial opens the connection itself: over HTTP with the configured headers
 // and the access token, refreshing an expired token once, or over a process
-// the launcher starts in the computer.
-func (p *Pool) dial(ctx context.Context, s *server, c *conn, cfg ServerConfig, handlers Handlers) (*Client, error) {
+// the launcher starts in the plugin computer.
+func (p *Pool) dial(ctx context.Context, s *server, cfg ServerConfig, handlers Handlers) (*Client, error) {
 	switch cfg.Kind {
 	case KindHTTP:
 		target := HTTPTarget{URL: cfg.URL, Client: p.opts.HTTPClient, Headers: p.headers(s, cfg)}
@@ -189,7 +181,7 @@ func (p *Pool) dial(ctx context.Context, s *server, c *conn, cfg ServerConfig, h
 			return nil, errors.New("this harness cannot start stdio servers")
 		}
 		stderr := func(line string) { s.addLog("stderr", "info", line) }
-		rw, err := p.opts.Launcher.Launch(ctx, c.computer, Command{Name: cfg.Command, Args: cfg.Args, Env: cfg.Env}, stderr)
+		rw, err := p.opts.Launcher.Launch(ctx, Command{Name: cfg.Command, Args: cfg.Args, Env: cfg.Env}, stderr)
 		if err != nil {
 			return nil, fmt.Errorf("start %s: %w", cfg.Command, err)
 		}
@@ -213,7 +205,7 @@ func (p *Pool) failed(s *server, c *conn, err error) {
 		s.mu.Unlock()
 		s.addLog("eika", "warning", "the server asks for authorization")
 	} else {
-		s.addLog("eika", "error", fmt.Sprintf("connection failed%s: %v", where(c.computer), err))
+		s.addLog("eika", "error", fmt.Sprintf("connection failed: %v", err))
 	}
 	s.mu.Lock()
 	c.err = err
@@ -316,7 +308,7 @@ func (p *Pool) relist(s *server, c *conn) {
 	lists := p.catalog(ctx, client)
 	s.mu.Lock()
 	c.lists = lists
-	if s.connFor(c.computer) == c {
+	if s.conn == c {
 		s.catalog = lists
 	}
 	s.mu.Unlock()
@@ -360,7 +352,7 @@ func (p *Pool) listen(ctx context.Context, s *server, c *conn) {
 // It runs on the transport's goroutine, so the closing is left to another.
 func (p *Pool) dropped(s *server, c *conn, err error) {
 	s.mu.Lock()
-	current := s.connFor(c.computer) == c
+	current := s.conn == c
 	if current {
 		c.err = err
 	}
@@ -368,7 +360,7 @@ func (p *Pool) dropped(s *server, c *conn, err error) {
 	if !current {
 		return
 	}
-	s.addLog("eika", "error", fmt.Sprintf("connection lost%s: %v", where(c.computer), err))
+	s.addLog("eika", "error", fmt.Sprintf("connection lost: %v", err))
 	p.wg.Add(1)
 	go func() {
 		defer p.wg.Done()
@@ -407,12 +399,4 @@ func (c *conn) close() {
 	if c.client != nil {
 		c.client.Close()
 	}
-}
-
-// where names the computer a connection is in, for a log line.
-func where(computer string) string {
-	if computer == "" {
-		return ""
-	}
-	return " in computer " + computer
 }

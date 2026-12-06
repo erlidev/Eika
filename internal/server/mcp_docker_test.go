@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/erlidev/eika/internal/egress"
 	"github.com/erlidev/eika/internal/event"
 	"github.com/erlidev/eika/internal/executor/sandbox"
 	"github.com/erlidev/eika/internal/mcp/mcptest"
@@ -129,9 +130,9 @@ func (a *api) mcpDetails(t *testing.T, id string) mcpDetailsWire {
 }
 
 // connectMCP connects a server again and reports how it went.
-func (a *api) connectMCP(t *testing.T, id, computerID string) mcpDetailsWire {
+func (a *api) connectMCP(t *testing.T, id string) mcpDetailsWire {
 	t.Helper()
-	rec := request(t, a.Server, "POST", "/api/mcp/servers/"+id+"/connect", map[string]any{"computer_id": computerID})
+	rec := request(t, a.Server, "POST", "/api/mcp/servers/"+id+"/connect", map[string]any{})
 	return decodeBody[mcpDetailsWire](t, rec, 200)
 }
 
@@ -254,7 +255,7 @@ func TestAuthorizingAnMCPServer(t *testing.T) {
 	protected.Challenge = fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp"`, srv.URL)
 
 	server := a.addMCPServer(t, map[string]any{"name": "secure", "kind": "http", "url": resource})
-	d := a.connectMCP(t, server.ID, "")
+	d := a.connectMCP(t, server.ID)
 	if d.Server.State != "unauthorized" || !d.Auth.Challenged || d.Auth.Authorized {
 		t.Fatalf("before authorizing = %+v", d)
 	}
@@ -332,8 +333,9 @@ func TestAuthorizingAnMCPServer(t *testing.T) {
 	}
 }
 
-func TestAStdioMCPServerRunsInTheComputer(t *testing.T) {
+func TestAStdioMCPServerRunsInThePluginComputer(t *testing.T) {
 	a := newAPI(t)
+	a.host.egressControl = true
 	local := &mcptest.Server{Name: "files", Tools: []mcptest.Tool{echoTool("read")}}
 	var spec sandbox.ProcessSpec
 	a.host.process = func(s sandbox.ProcessSpec) (io.ReadWriteCloser, error) {
@@ -342,43 +344,38 @@ func TestAStdioMCPServerRunsInTheComputer(t *testing.T) {
 	}
 	server := a.addMCPServer(t, map[string]any{
 		"name": "files", "kind": "stdio", "command": "npx", "args": []string{"-y", "files"},
-		"env": map[string]string{"ROOT": "/home/eika"},
+		"env": map[string]string{"TOKEN": "plugin-secret"},
 	})
-	cx := a.home(t)
+	home := a.home(t)
 
-	refused(t, request(t, a.Server, "POST", "/api/mcp/servers/"+server.ID+"/connect", map[string]any{}), 400)
-	d := a.connectMCP(t, server.ID, cx.ID)
-	if d.Server.State != "connected" || !slices.Equal(d.Server.Computers, []string{cx.ID}) || d.Connection == nil || d.Connection.Transport != "stdio" {
+	d := a.connectMCP(t, server.ID)
+	if d.Server.State != "connected" || d.Connection == nil || d.Connection.Transport != "stdio" {
 		t.Fatalf("details = %+v", d)
 	}
-	if spec.Command != "npx" || !slices.Equal(spec.Args, []string{"-y", "files"}) || !slices.Equal(spec.Env, []string{"ROOT=/home/eika"}) {
+	if spec.Command != "npx" || !slices.Equal(spec.Args, []string{"-y", "files"}) || !slices.Equal(spec.Env, []string{"TOKEN=plugin-secret"}) {
 		t.Errorf("process = %+v", spec)
 	}
-	if got := a.host.started(); !slices.Equal(got, []string{cx.ID}) {
-		t.Errorf("started in %v", got)
+	plugin, err := a.store.PluginComputerID(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// Agent sessions do not offer MCP tools.
-	sess := a.newSession(t, cx.ID)
-	preview := decodeBody[contextWire](t, request(t, a.Server, "GET", "/api/sessions/"+sess.ID+"/context", nil), 200)
-	for _, tl := range preview.Tools {
-		if tl.Name == "mcp__files__read" {
-			t.Error("agent offered MCP tool")
+	if got := a.host.started(); !slices.Equal(got, []string{plugin}) || plugin == home.ID {
+		t.Errorf("started in %v, want only the plugin computer %s", got, plugin)
+	}
+	// It is no computer an agent or the API can name, and it reaches out
+	// through the proxy.
+	for _, cx := range decodeBody[computersWire](t, request(t, a.Server, "GET", "/api/computers", nil), 200).Computers {
+		if cx.ID == plugin {
+			t.Error("the plugin computer is listed with the computers")
 		}
 	}
+	if policy, err := a.EgressPolicy(t.Context(), plugin); err != nil || policy.Mode != egress.ModePublic {
+		t.Errorf("plugin computer egress = %+v, %v; want public", policy, err)
+	}
 
-	// Stopping the computer ends the server there.
-	a.stopIdle(t)
-	d = a.mcpDetails(t, server.ID)
-	if len(d.Server.Computers) != 0 || d.Server.State == "connected" {
-		t.Errorf("after the computer stopped = %+v", d.Server)
-	}
-	// A stopped computer starts no server.
-	rec := request(t, a.Server, "POST", "/api/mcp/servers/"+server.ID+"/connect", map[string]any{"computer_id": cx.ID})
-	if _, message := errorOf(t, rec); rec.Code != 409 || !strings.Contains(message, "not running") {
-		t.Errorf("connect in a stopped computer = %d %q", rec.Code, message)
-	}
-	if got := a.host.started(); len(got) != 1 {
-		t.Errorf("started in %v, want no second process", got)
+	// A second connect replaces the process; it does not add one per session.
+	a.connectMCP(t, server.ID)
+	if got := a.host.started(); !slices.Equal(got, []string{plugin, plugin}) {
+		t.Errorf("started in %v", got)
 	}
 }

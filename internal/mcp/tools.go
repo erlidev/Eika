@@ -73,9 +73,6 @@ type serverTool struct {
 	name     string
 	tool     Tool
 	headers  []headerParam
-	// local marks a stdio server's tool, which runs in the call's
-	// computer.
-	local bool
 }
 
 // Name is the name the model calls the tool by.
@@ -98,14 +95,12 @@ func (t *serverTool) Call(ctx context.Context, c tool.CallContext, args json.Raw
 	return t.pool.call(ctx, t, c, args), nil
 }
 
-// remoteTool is a remote server's tool, which a chat may offer: the call is
-// a network request the harness makes.
-type remoteTool struct{ *serverTool }
+// Standalone marks the tool as one that needs no computer of the session's:
+// a remote server is a request the harness makes, and a stdio server runs
+// in the plugin computer.
+func (*serverTool) Standalone() {}
 
-// Standalone marks the tool as one that needs no computer.
-func (remoteTool) Standalone() {}
-
-var _ tool.Standalone = remoteTool{}
+var _ tool.Standalone = (*serverTool)(nil)
 
 // toolSchema normalizes an input schema for a model.
 func toolSchema(raw json.RawMessage) json.RawMessage {
@@ -127,11 +122,9 @@ func toolSchema(raw json.RawMessage) json.RawMessage {
 	return data
 }
 
-// Tools returns the tools a run may offer from every server it can reach:
-// the remote servers, and the stdio servers in computerID when there is
-// one. A server not connected yet is given connectWait to connect; one that
+// Tools returns the tools a run may offer from every server it can reach. A server not connected yet is given connectWait to connect; one that
 // cannot be reached leaves its tools out.
-func (p *Pool) Tools(ctx context.Context, computerID string) []tool.Tool {
+func (p *Pool) Tools(ctx context.Context) []tool.Tool {
 	cfgs, err := p.opts.Store.MCPServers(ctx)
 	if err != nil {
 		p.log.Error("list mcp servers for a run", "error", err)
@@ -145,11 +138,11 @@ func (p *Pool) Tools(ctx context.Context, computerID string) []tool.Tool {
 		found []listedServer
 	)
 	for _, cfg := range cfgs {
-		if !cfg.Enabled || (cfg.Kind == KindStdio && computerID == "") {
+		if !cfg.Enabled {
 			continue
 		}
 		wg.Go(func() {
-			c, err := p.connection(waitCtx, cfg.ID, computerID, false)
+			c, err := p.connection(waitCtx, cfg.ID, false)
 			if err != nil {
 				return
 			}
@@ -205,7 +198,7 @@ func (p *Pool) offer(found []listedServer) []tool.Tool {
 	for _, l := range found {
 		out = append(out, p.serverTools(l.cfg, l.lists.Tools)...)
 		if len(l.lists.Resources) > 0 || len(l.lists.Templates) > 0 {
-			resources = append(resources, resourceServer{id: l.cfg.ID, name: l.cfg.Name, local: l.cfg.Kind == KindStdio})
+			resources = append(resources, resourceServer{id: l.cfg.ID, name: l.cfg.Name})
 		}
 	}
 	if len(resources) > 0 {
@@ -217,10 +210,7 @@ func (p *Pool) offer(found []listedServer) []tool.Tool {
 // ServerOf names the MCP server a tool calls, empty for any other tool,
 // including the resource tools, which reach every server of the run.
 func ServerOf(t tool.Tool) string {
-	switch st := t.(type) {
-	case *serverTool:
-		return st.server
-	case remoteTool:
+	if st, ok := t.(*serverTool); ok {
 		return st.server
 	}
 	return ""
@@ -236,12 +226,7 @@ func (p *Pool) serverTools(cfg ServerConfig, tools []Tool) []tool.Tool {
 			continue
 		}
 		params, _ := headerParams(t.InputSchema)
-		st := &serverTool{pool: p, serverID: cfg.ID, server: cfg.Name, name: names[i], tool: t, headers: params, local: cfg.Kind == KindStdio}
-		if st.local {
-			out = append(out, st)
-		} else {
-			out = append(out, remoteTool{st})
-		}
+		out = append(out, &serverTool{pool: p, serverID: cfg.ID, server: cfg.Name, name: names[i], tool: t, headers: params})
 	}
 	return out
 }
@@ -251,17 +236,13 @@ func (p *Pool) serverTools(cfg ServerConfig, tools []Tool) []tool.Tool {
 func (p *Pool) call(ctx context.Context, t *serverTool, cc tool.CallContext, args json.RawMessage) tool.Result {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	computer := ""
-	if t.local {
-		computer = cc.ComputerID
-	}
 	opts := CallOptions{
 		Headers:  paramHeaders(t.headers, args),
 		Progress: func(pr Progress) { cc.Output(ctx, progressLine(pr)) },
 		Elicit:   p.elicitor(cc, t.server),
 	}
 	for attempt := 0; ; attempt++ {
-		c, err := p.connection(ctx, t.serverID, computer, attempt > 0)
+		c, err := p.connection(ctx, t.serverID, attempt > 0)
 		if err != nil {
 			return tool.Errorf("The MCP server %s is not available: %v", t.server, err)
 		}
@@ -325,11 +306,11 @@ func (p *Pool) recover(ctx context.Context, id string, c *conn, err error) bool 
 // connects again, and reports why.
 func (p *Pool) retire(s *server, c *conn, err error) {
 	s.mu.Lock()
-	current := s.connFor(c.computer) == c
+	current := s.conn == c
 	if current {
-		failed := &conn{computer: c.computer, ready: make(chan struct{}), cancelOpen: func() {}, err: err, attempted: c.attempted}
+		failed := &conn{ready: make(chan struct{}), cancelOpen: func() {}, err: err, attempted: c.attempted}
 		close(failed.ready)
-		s.setConn(c.computer, failed)
+		s.conn = failed
 	}
 	s.mu.Unlock()
 	if current {
@@ -379,11 +360,10 @@ func progressLine(pr Progress) string {
 	return line + "\n"
 }
 
-// ReadResource reads a resource of a server, in the given computer for a
-// stdio server. A server that asks the user for input is told there is
+// ReadResource reads a resource of a server. A server that asks the user for input is told there is
 // nobody to ask.
-func (p *Pool) ReadResource(ctx context.Context, id, computerID, uri string) (*ReadResourceResult, error) {
-	c, err := p.connection(ctx, id, computerID, false)
+func (p *Pool) ReadResource(ctx context.Context, id, uri string) (*ReadResourceResult, error) {
+	c, err := p.connection(ctx, id, false)
 	if err != nil {
 		return nil, err
 	}
@@ -393,8 +373,8 @@ func (p *Pool) ReadResource(ctx context.Context, id, computerID, uri string) (*R
 }
 
 // GetPrompt renders a prompt of a server with its arguments.
-func (p *Pool) GetPrompt(ctx context.Context, id, computerID, name string, args map[string]string) (*GetPromptResult, error) {
-	c, err := p.connection(ctx, id, computerID, false)
+func (p *Pool) GetPrompt(ctx context.Context, id, name string, args map[string]string) (*GetPromptResult, error) {
+	c, err := p.connection(ctx, id, false)
 	if err != nil {
 		return nil, err
 	}
@@ -405,9 +385,8 @@ func (p *Pool) GetPrompt(ctx context.Context, id, computerID, name string, args 
 
 // resourceServer is a server whose resources the resource tools reach.
 type resourceServer struct {
-	id    string
-	name  string
-	local bool
+	id   string
+	name string
 }
 
 // listResources lists the resources of the run's servers.
@@ -443,7 +422,7 @@ func (listResources) Schema() json.RawMessage {
 }
 
 // Call lists the resources the servers held when they were last listed.
-func (t listResources) Call(ctx context.Context, cc tool.CallContext, raw json.RawMessage) (tool.Result, error) {
+func (t listResources) Call(ctx context.Context, _ tool.CallContext, raw json.RawMessage) (tool.Result, error) {
 	var args struct {
 		Server string `json:"server"`
 	}
@@ -455,7 +434,7 @@ func (t listResources) Call(ctx context.Context, cc tool.CallContext, raw json.R
 		if args.Server != "" && rs.name != args.Server {
 			continue
 		}
-		c, err := t.pool.connection(ctx, rs.id, computerFor(rs, cc), false)
+		c, err := t.pool.connection(ctx, rs.id, false)
 		if err != nil {
 			fmt.Fprintf(&b, "## %s\n(not available: %v)\n\n", rs.name, err)
 			continue
@@ -523,10 +502,7 @@ func (t readResource) Call(ctx context.Context, cc tool.CallContext, raw json.Ra
 		return tool.Errorf("no connected MCP server with resources is called %q", args.Server), nil
 	}
 	rs := t.servers[i]
-	if rs.local && cc.ComputerID == "" {
-		return tool.Errorf("%s runs in a computer, and this session has none", rs.name), nil
-	}
-	c, err := t.pool.connection(ctx, rs.id, computerFor(rs, cc), false)
+	c, err := t.pool.connection(ctx, rs.id, false)
 	if err != nil {
 		return tool.Errorf("The MCP server %s is not available: %v", rs.name, err), nil
 	}
@@ -542,12 +518,4 @@ func (t readResource) Call(ctx context.Context, cc tool.CallContext, raw json.Ra
 	}
 	details, _ := json.Marshal(ResultDetails{Server: rs.name, Tool: readResourceTool, Content: ResourceDetails(res.Contents)})
 	return tool.Result{Content: truncateMiddle(strings.Join(parts, "\n\n"), maxResultBytes), Details: details}, nil
-}
-
-// computerFor is the computer a resource tool reaches a server in.
-func computerFor(rs resourceServer, cc tool.CallContext) string {
-	if rs.local {
-		return cc.ComputerID
-	}
-	return ""
 }

@@ -1,6 +1,6 @@
 /**
  * Where an MCP server's connection stands: for an http server, connecting
- * and signing in; for a stdio server, the sandboxes it runs in.
+ * and signing in; for a stdio server, its process in the plugin computer.
  */
 
 import type { MCPServer, MCPServerDetails } from "@/api/types";
@@ -88,17 +88,28 @@ export function RemoteConnection({ details }: RemoteConnectionProps) {
 
 type StdioConnectionProps = { server: MCPServer };
 
-/** StdioConnection is where a stdio server runs. A run starts it; there is nothing to start by hand. */
+/** StdioConnection is where a stdio server's process stands, with a button to start it again. */
 export function StdioConnection({ server }: StdioConnectionProps) {
-  const runsIn = server.computers ?? [];
+  const connect = useConnectMCPServer();
   return (
     <div className="space-y-2">
       <StateNotice server={server} />
-      <p className="text-muted-foreground text-xs">
-        {runsIn.length === 0
-          ? "Not running. A chat that uses it starts it in its sandbox."
-          : `Running in ${String(runsIn.length)} ${runsIn.length === 1 ? "sandbox" : "sandboxes"}.`}
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={connect.isPending || !server.enabled}
+          onClick={() => {
+            connect.mutate({ id: server.id });
+          }}
+        >
+          {connect.isPending ? "Starting…" : server.state === "connected" ? "Restart" : "Start"}
+        </Button>
+        <span className="text-muted-foreground text-xs">
+          Runs in the plugin sandbox, which no agent can reach.
+        </span>
+      </div>
+      {connect.isError && <ActionError action={`start ${server.name}`} error={connect.error} />}
     </div>
   );
 }

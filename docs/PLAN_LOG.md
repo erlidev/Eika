@@ -3151,3 +3151,12 @@ Schedules lists routines, approval requests, run history and wakeups. Users can
 create, edit, approve, enable, delete and cancel them. Activity links to run
 sessions and wakeups. The preview route parses draft schedules without saving them. The scheduler
 does not publish schedule events.
+
+## P11-01: Plugin computer
+
+Stdio MCP servers run in one private plugin computer (`eika.role=plugin`,
+migration 0044), one process per server for every session, with public egress
+through the proxy and 512 MiB. The pool no longer keys stdio connections by
+computer; `computer_id` is gone from the connect, resource and prompt routes,
+and `computers` from the server body. The Plugins page starts a stdio server
+with a Start button.

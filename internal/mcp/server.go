@@ -23,10 +23,9 @@ type server struct {
 	enabled bool
 	// disabled are the tools the user turned off.
 	disabled []string
-	// remote is the connection to an HTTP server; local holds a stdio
-	// server's, by computer.
-	remote *conn
-	local  map[string]*conn
+	// conn is the server's one connection: over HTTP, or to the process
+	// the launcher started.
+	conn *conn
 	// catalog is what the latest connection listed, kept after it closes
 	// so the UI can still show it.
 	catalog Catalog
@@ -45,7 +44,7 @@ func (p *Pool) serverFor(cfg ServerConfig) *server {
 	p.mu.Lock()
 	s, ok := p.servers[cfg.ID]
 	if !ok {
-		s = &server{id: cfg.ID, local: map[string]*conn{}}
+		s = &server{id: cfg.ID}
 		p.servers[cfg.ID] = s
 	}
 	p.mu.Unlock()
@@ -109,86 +108,37 @@ func (s *server) status() Status {
 	return s.statusLocked()
 }
 
-// statusLocked derives the state from the connections: a remote server's
-// one, or the most telling of a stdio server's.
+// statusLocked derives the state from the connection.
 func (s *server) statusLocked() Status {
 	if !s.enabled {
 		return Status{State: StateDisabled}
 	}
-	conns := []*conn{}
-	if s.remote != nil {
-		conns = append(conns, s.remote)
-	}
-	for _, c := range s.local {
-		conns = append(conns, c)
-	}
-	out := Status{State: StateIdle}
-	var failure error
-	for _, c := range conns {
-		switch {
-		case !c.finished():
-			if out.State != StateConnected {
-				out.State = StateConnecting
-			}
-		case c.alive():
-			out.State = StateConnected
-			if c.computer != "" {
-				out.Computers = append(out.Computers, c.computer)
-			}
-		case c.err != nil:
-			failure = c.err
-		}
-	}
-	slices.Sort(out.Computers)
-	if out.State == StateIdle && failure != nil {
+	c := s.conn
+	switch {
+	case c == nil:
+		return Status{State: StateIdle}
+	case !c.finished():
+		return Status{State: StateConnecting}
+	case c.alive():
+		return Status{State: StateConnected}
+	case c.err != nil:
 		var auth *AuthError
-		if errors.As(failure, &auth) && auth.Status == http.StatusUnauthorized {
-			return Status{State: StateUnauthorized, Error: failure.Error()}
+		if errors.As(c.err, &auth) && auth.Status == http.StatusUnauthorized {
+			return Status{State: StateUnauthorized, Error: c.err.Error()}
 		}
-		return Status{State: StateError, Error: failure.Error()}
+		return Status{State: StateError, Error: c.err.Error()}
 	}
-	return out
+	return Status{State: StateIdle}
 }
 
-// connFor returns the connection for a computer, or the remote one.
-func (s *server) connFor(computer string) *conn {
-	if computer == "" {
-		return s.remote
-	}
-	return s.local[computer]
-}
-
-// setConn records a new connection.
-func (s *server) setConn(computer string, c *conn) {
-	if computer == "" {
-		s.remote = c
-		return
-	}
-	s.local[computer] = c
-}
-
-// takeConns removes and returns the connections in a computer, or every
-// connection when computer is empty.
-func (s *server) takeConns(computer string) []*conn {
+// takeConn removes and returns the server's connection, nil when it has
+// none.
+func (s *server) takeConn() *conn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []*conn
-	if computer == "" {
-		if s.remote != nil {
-			out = append(out, s.remote)
-			s.remote = nil
-		}
-		for key, c := range s.local {
-			out = append(out, c)
-			delete(s.local, key)
-		}
-		return out
-	}
-	if c, ok := s.local[computer]; ok {
-		out = append(out, c)
-		delete(s.local, computer)
-	}
-	return out
+	c := s.conn
+	s.conn = nil
+	return c
 }
 
 // addLog keeps one line of the server's log.

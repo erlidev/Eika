@@ -778,8 +778,7 @@ deletes a computer: `GET /api/computers` lists them, and the settings change
 `home`'s limits and egress (below).
 
 The server's idle stopper (`server/idle.go`) sweeps once a minute while
-`Server.Run` serves and stops every running computer (aborting its runs, ending
-its stdio MCP servers) that has not had a run in it for
+`Server.Run` serves and stops every running computer (aborting its runs) that has not had a run in it for
 `computer_idle_minutes` (default 15, 0 for never). Last use is in memory:
 a run's end, a start, or a sweep that sees a run going; after a restart a
 running computer gets the whole timeout again.
@@ -865,8 +864,8 @@ providers, stores keys, edits quotas, and tries `POST /api/search`.
 runs.begin -> mcp.Pool.Tools(ctx, computer)
   remote: one conn per server, ConnectHTTP
     modern (server/discover) -> initialize -> HTTP+SSE; Bearer from mcp_credentials
-  stdio: one conn per server per computer
-    Launcher -> Computers.Process -> Host.Process -> eikad /process -> command
+  stdio: one conn per server, in the plugin computer
+    Launcher -> pluginHost.launch -> Host.Process -> eikad /process -> command
   catalog: tools, resources, templates, prompts
   events: mcp.server on global, mcp.elicitation on session:<id>
 ```
@@ -881,12 +880,18 @@ runs.begin -> mcp.Pool.Tools(ctx, computer)
   callers share an attempt; a failure stands for 30 s. Modern connections
   hold `subscriptions/listen` open. `Store` (implemented by `server` as
   `mcpStore`) keeps sealed values away from the pool.
-- **Stdio servers** end with their computer (after its runs). Their
-  environment is visible to the agent.
+- **Stdio servers** run in the plugin computer (`server/plugin_computer.go`):
+  a private computer like the memory computer (label `eika.role=plugin`, id
+  in `plugin_computer`, migration 0044, no computers row), so no agent run
+  is given it, no tool can name it and the computers API does not list it.
+  One process per server, shared by every session. It has 512 MiB, public
+  egress through the proxy, and is not stopped for being idle. A server's
+  environment, which commonly holds a token, is readable from no computer an
+  agent can reach.
 - **Tools**: `Pool.Tools` waits at most 15 s and returns
   `mcp__<server>__<tool>` (hashed to 64 chars), plus `mcp_list_resources`
-  and `mcp_read_resource` when a server has resources. Remote tools are
-  standalone; stdio tools need a computer. `Pool.Offered` lists tools from
+  and `mcp_read_resource` when a server has resources; every tool is
+  standalone. `Pool.Offered` lists tools from
   the last listing without connecting (for `GET /api/tools` and previews).
   Progress becomes `tool.output`; images and audio are replaced in the model's
   text and kept (≤ 4 MiB) in `tool.result` details. An expired session or

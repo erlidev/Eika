@@ -208,6 +208,7 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 	if deps.Store != nil {
 		s.memory, s.skills = newMemoryHost(s.fleet), newSkillsHost(s.fleet)
 		s.fleet.memory, s.fleet.skills = s.memory, s.skills
+		s.fleet.plugins = newPluginHost(s.fleet)
 	}
 	if deps.Store != nil {
 		// Subagents outlive the home turn that started them, so their runs

@@ -30,6 +30,7 @@ type computerFleet struct {
 	notifications *notifications
 	memory        *memoryHost
 	skills        *skillsHost
+	plugins       *pluginHost
 	// idle stops the running computers no run has used for a while.
 	idle *idleComputers
 

@@ -74,32 +74,26 @@ func (s *memStore) update(id string, fn func(*mcp.ServerConfig)) {
 	}
 }
 
-// launcher starts stdio servers as in-memory pipes, recording where.
+// launcher starts stdio servers as in-memory pipes, recording each.
 type launcher struct {
 	server *mcptest.Server
 	mu     sync.Mutex
-	pipes  map[string][]io.ReadWriteCloser
+	pipes  []io.ReadWriteCloser
 }
 
-func (l *launcher) Launch(_ context.Context, computer string, cmd mcp.Command, stderr func(string)) (io.ReadWriteCloser, error) {
-	if computer == "" {
-		return nil, errors.New("no computer")
-	}
+func (l *launcher) Launch(_ context.Context, cmd mcp.Command, stderr func(string)) (io.ReadWriteCloser, error) {
 	stderr("starting " + cmd.Name)
 	p := l.server.Pipe()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.pipes == nil {
-		l.pipes = map[string][]io.ReadWriteCloser{}
-	}
-	l.pipes[computer] = append(l.pipes[computer], p)
+	l.pipes = append(l.pipes, p)
 	return p, nil
 }
 
-func (l *launcher) launched(computer string) int {
+func (l *launcher) launched() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.pipes[computer])
+	return len(l.pipes)
 }
 
 // recorder keeps the events emitted.
@@ -191,7 +185,7 @@ func TestPoolOffersAndCallsRemoteTools(t *testing.T) {
 	rec := newRecorder()
 	pool := newPool(t, store, mcp.Options{Emitter: rec})
 
-	tools := pool.Tools(context.Background(), "")
+	tools := pool.Tools(context.Background())
 	if got := toolNames(tools); !slices.Equal(got, []string{"mcp__docs__echo"}) {
 		t.Fatalf("tools = %v", got)
 	}
@@ -233,7 +227,7 @@ func TestPoolLeavesOutWhatIsOffOrDown(t *testing.T) {
 		{ID: "local", Name: "local", Kind: mcp.KindStdio, Command: "server", Enabled: true},
 	}}
 	pool := newPool(t, store, mcp.Options{})
-	if got := pool.Tools(context.Background(), ""); len(got) != 0 {
+	if got := pool.Tools(context.Background()); len(got) != 0 {
 		t.Errorf("tools = %v, want none", toolNames(got))
 	}
 	if st := pool.Status("down"); st.State != mcp.StateError || st.Error == "" {
@@ -244,38 +238,32 @@ func TestPoolLeavesOutWhatIsOffOrDown(t *testing.T) {
 	}
 }
 
-func TestPoolRunsStdioServersInTheComputer(t *testing.T) {
+func TestPoolRunsOneProcessPerStdioServer(t *testing.T) {
 	s := &mcptest.Server{Tools: []mcptest.Tool{echoTool("echo")}}
 	l := &launcher{server: s}
 	store := &memStore{servers: []mcp.ServerConfig{{ID: "s1", Name: "local", Kind: mcp.KindStdio, Command: "npx", Args: []string{"server"}, Enabled: true}}}
 	pool := newPool(t, store, mcp.Options{Launcher: l})
 
-	if got := pool.Tools(context.Background(), ""); len(got) != 0 {
-		t.Errorf("tools without a computer = %v", toolNames(got))
+	tools := pool.Tools(context.Background())
+	if len(tools) != 1 || l.launched() != 1 {
+		t.Fatalf("tools = %v, launched %d", toolNames(tools), l.launched())
 	}
-	tools := pool.Tools(context.Background(), "cx1")
-	if len(tools) != 1 || l.launched("cx1") != 1 {
-		t.Fatalf("tools = %v, launched %d", toolNames(tools), l.launched("cx1"))
-	}
-	if _, ok := tools[0].(tool.Standalone); ok {
-		t.Error("a stdio server's tool claims to need no computer")
-	}
-	res, err := tools[0].Call(context.Background(), tool.CallContext{ComputerID: "cx1"}, json.RawMessage(`{}`))
+	res, err := tools[0].Call(context.Background(), tool.CallContext{}, json.RawMessage(`{}`))
 	if err != nil || res.IsError {
 		t.Fatalf("Call = %+v, %v", res, err)
 	}
-	pool.Tools(context.Background(), "cx2")
-	if st := pool.Status("s1"); !slices.Equal(st.Computers, []string{"cx1", "cx2"}) {
-		t.Errorf("status = %+v", st)
+	pool.Tools(context.Background())
+	if n := l.launched(); n != 1 {
+		t.Errorf("launched %d processes for two runs, want one shared", n)
 	}
 	d, _ := pool.Details(context.Background(), "s1")
 	if !slices.ContainsFunc(d.Logs, func(l mcp.LogLine) bool { return l.Source == "stderr" && l.Text == "starting npx" }) {
 		t.Errorf("logs = %+v, want the process's stderr", d.Logs)
 	}
 
-	pool.StopComputer("cx1")
-	if st := pool.Status("s1"); !slices.Equal(st.Computers, []string{"cx2"}) {
-		t.Errorf("status after stopping cx1 = %+v", st)
+	pool.StopStdio()
+	if st := pool.Status("s1"); st.State != mcp.StateIdle {
+		t.Errorf("status after the plugin computer stopped = %+v, want idle", st)
 	}
 }
 
@@ -283,7 +271,7 @@ func TestPoolReconnectsAfterTheSessionExpires(t *testing.T) {
 	s := &mcptest.Server{Era: mcptest.Legacy, Tools: []mcptest.Tool{echoTool("echo")}}
 	store := &memStore{servers: []mcp.ServerConfig{{ID: "s1", Name: "docs", Kind: mcp.KindHTTP, URL: serve(t, s), Enabled: true}}}
 	pool := newPool(t, store, mcp.Options{})
-	tools := pool.Tools(context.Background(), "")
+	tools := pool.Tools(context.Background())
 	s.ExpireSessions()
 	res, err := tools[0].Call(context.Background(), tool.CallContext{}, json.RawMessage(`{}`))
 	if err != nil || res.IsError {
@@ -306,7 +294,7 @@ func TestPoolAsksTheUserThroughTheBroker(t *testing.T) {
 	rec := newRecorder()
 	broker := mcp.NewElicitations(rec)
 	pool := newPool(t, store, mcp.Options{Emitter: rec, Elicitations: broker})
-	tools := pool.Tools(context.Background(), "")
+	tools := pool.Tools(context.Background())
 
 	done := make(chan tool.Result, 1)
 	go func() {
@@ -394,7 +382,7 @@ func TestPoolAuthorizesAServer(t *testing.T) {
 	pool := newPool(t, store, mcp.Options{})
 	ctx := context.Background()
 
-	if got := pool.Tools(ctx, ""); len(got) != 0 {
+	if got := pool.Tools(ctx); len(got) != 0 {
 		t.Fatalf("tools before authorizing = %v", toolNames(got))
 	}
 	if st := pool.Status("s1"); st.State != mcp.StateUnauthorized {
@@ -448,7 +436,7 @@ func TestPoolAuthorizesAServer(t *testing.T) {
 	}
 
 	// An expired token is refreshed and the call goes through.
-	tools := pool.Tools(ctx, "")
+	tools := pool.Tools(ctx)
 	p.auth.Expire()
 	res, err := find(tools, "mcp__secure__echo").Call(ctx, tool.CallContext{}, json.RawMessage(`{}`))
 	if err != nil || res.IsError {
@@ -516,7 +504,7 @@ func TestConfiguredAuthorizationHeaderWins(t *testing.T) {
 	s := &mcptest.Server{Tools: []mcptest.Tool{echoTool("echo")}, Authorize: func(h string) bool { return h == "Bearer static" }}
 	store := &memStore{servers: []mcp.ServerConfig{{ID: "s1", Name: "docs", Kind: mcp.KindHTTP, URL: serve(t, s), Enabled: true, Headers: map[string]string{"Authorization": "Bearer static"}}}}
 	pool := newPool(t, store, mcp.Options{})
-	if got := pool.Tools(context.Background(), ""); len(got) != 1 {
+	if got := pool.Tools(context.Background()); len(got) != 1 {
 		t.Errorf("tools = %v, want the server reached with the configured header", toolNames(got))
 	}
 }
@@ -534,7 +522,7 @@ func TestOfferedComesFromTheLastListing(t *testing.T) {
 	if got := pool.Offered(); len(got) != 0 {
 		t.Errorf("offered before any listing = %v", toolNames(got))
 	}
-	pool.Tools(context.Background(), "")
+	pool.Tools(context.Background())
 	// A server that goes down keeps what it last listed on offer.
 	store.update("s1", func(c *mcp.ServerConfig) { c.URL = "http://127.0.0.1:1/mcp" })
 	offered := pool.Offered()
@@ -557,7 +545,7 @@ func TestRemovingAServerReportsIt(t *testing.T) {
 	store := &memStore{servers: []mcp.ServerConfig{{ID: "s1", Name: "docs", Kind: mcp.KindHTTP, URL: serve(t, s), Enabled: true}}}
 	rec := newRecorder()
 	pool := newPool(t, store, mcp.Options{Emitter: rec})
-	pool.Tools(context.Background(), "")
+	pool.Tools(context.Background())
 	pool.Removed("s1")
 	for {
 		e := rec.waitFor(t, event.TypeMCPServer)

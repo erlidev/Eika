@@ -710,11 +710,6 @@
                     }
                   },
                   "command": "string",
-                  "computers": {
-                    "nullable": {
-                      "array": "string"
-                    }
-                  },
                   "created_at": "string",
                   "disabled_tools": {
                     "nullable": {
@@ -953,11 +948,6 @@
                 }
               },
               "command": "string",
-              "computers": {
-                "nullable": {
-                  "array": "string"
-                }
-              },
               "created_at": "string",
               "disabled_tools": {
                 "nullable": {
@@ -3731,11 +3721,6 @@
             }
           },
           "command": "string",
-          "computers": {
-            "nullable": {
-              "array": "string"
-            }
-          },
           "created_at": "string",
           "disabled_tools": {
             "nullable": {
@@ -4389,11 +4374,6 @@
             }
           },
           "command": "string",
-          "computers": {
-            "nullable": {
-              "array": "string"
-            }
-          },
           "created_at": "string",
           "disabled_tools": {
             "nullable": {
@@ -4441,11 +4421,6 @@
     },
     "POST /api/mcp/servers/{id}/connect": {
       "status": 200,
-      "request": {
-        "object": {
-          "computer_id": "string"
-        }
-      },
       "response": {
         "object": {
           "auth": {
@@ -4646,11 +4621,6 @@
                 }
               },
               "command": "string",
-              "computers": {
-                "nullable": {
-                  "array": "string"
-                }
-              },
               "created_at": "string",
               "disabled_tools": {
                 "nullable": {
@@ -4737,7 +4707,6 @@
           "arguments": {
             "map": "string"
           },
-          "computer_id": "string",
           "name": "string"
         }
       },
@@ -4786,7 +4755,6 @@
       "status": 200,
       "request": {
         "object": {
-          "computer_id": "string",
           "uri": "string"
         }
       },
