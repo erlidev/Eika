@@ -3497,3 +3497,18 @@ services and package registries; netguard and the blocklist still apply), 512
 MiB, since the host is small, and is not stopped when idle, because the
 connections in it stay open. Its volume holds only package caches and is not
 backed up.
+
+## Plugin tool settings (P11-02)
+
+A tool's setting is a row (`plugin_tools`), proposed once from what the server
+says and then the user's. A later listing never rewrites it, because a server
+could relabel a sending tool read-only to have it allowed; P11-04 shows such a
+change instead. The proposal follows `design/sentry.md` 5 with one order:
+`destructiveHint` wins over `readOnlyHint`, since a server claiming both is
+not believed about the safe half. The destination argument is the first
+top-level property named like a recipient (`to`, `recipient(s)`, `email`,
+`address`, `channel(_id)`, `chat_id`, `repo(sitory)`, `url`, `webhook_url`,
+`phone`, `number`); the user changes it on the Plugins page. A tool with no row
+asks rather than allows, so a call can never outrun its proposal. Every string
+in a plugin call's arguments, keys included, is outbound for the credential
+check.

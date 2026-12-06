@@ -888,6 +888,17 @@ runs.begin -> mcp.Pool.Tools(ctx, computer)
   egress through the proxy, and is not stopped for being idle. A server's
   environment, which commonly holds a token, is readable from no computer an
   agent can reach.
+- **Tool settings** (`sentry/plugins.go`, `plugin_tools`, migration 0045):
+  each listed tool gets a row the first time `Options.Listed` sees it, with
+  the setting `sentry.ProposeTool` derives from its annotations and schema
+  (`destructiveHint` asks, `readOnlyHint` allows, a destination argument such
+  as `to`, `channel` or `repo` gives `known`, a closed-world tool allows,
+  anything else asks) and the SHA-256 of its description and schema. A row is
+  never overwritten by a later listing. `Decide` for `KindPlugin` (name
+  `plugin/tool`) reads it through `sentry.PluginTools`: `allow` runs,
+  `block` denies, and `ask`, `known` and a tool with no row ask, which Core
+  treats as a deny until approvals exist. Every string in a plugin call's
+  arguments is checked for credentials first.
 - **Tools**: `Pool.Tools` waits at most 15 s and returns
   `mcp__<server>__<tool>` (hashed to 64 chars), plus `mcp_list_resources`
   and `mcp_read_resource` when a server has resources; every tool is

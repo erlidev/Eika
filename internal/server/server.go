@@ -168,7 +168,7 @@ func New(cfg config.Config, log *slog.Logger, deps Deps, opts Options) *Server {
 		s.tree = session.NewTree(deps.Store)
 	}
 	if deps.Store != nil {
-		o := sentry.Options{Audit: deps.Store, Halts: deps.Store, Withheld: deps.Store, Marks: deps.Store, Destinations: deps.Store, TrustedSource: deps.Store.IsTrustedSource, BlockedHost: deps.Store.IsBlockedHost, Threshold: cfg.ScreenThreshold, Log: log}
+		o := sentry.Options{Audit: deps.Store, Halts: deps.Store, Withheld: deps.Store, Marks: deps.Store, Destinations: deps.Store, PluginTools: deps.Store, TrustedSource: deps.Store.IsTrustedSource, BlockedHost: deps.Store.IsBlockedHost, Threshold: cfg.ScreenThreshold, Log: log}
 		if cfg.GuardURL != "" {
 			o.Screen = screen.New(cfg.GuardURL)
 		}

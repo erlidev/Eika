@@ -197,6 +197,9 @@ type Options struct {
 	// WatchThreshold returns the score at or over which a window's
 	// destinations are watched. Nil means DefaultWatchThreshold.
 	WatchThreshold func(context.Context) (float64, error)
+	// PluginTools reads the plugin tool settings. Nil makes every plugin call
+	// ask.
+	PluginTools PluginTools
 	// Destinations keeps the local destination index. Nil records nothing, and
 	// nothing is anchored.
 	Destinations DestinationLog
@@ -357,6 +360,9 @@ func (g *gate) policy(ctx context.Context, a Action, outbound []string) (Verdict
 	if kind := neverShare(outbound); kind != "" {
 		return Verdict{Decision: Deny, Detail: kind, Reason: "this call contains a credential (" + kind +
 			"). Remove it and send the call again without it."}, nil
+	}
+	if a.Kind == KindPlugin {
+		return g.pluginPolicy(ctx, a)
 	}
 	return Verdict{Decision: Allow}, nil
 }

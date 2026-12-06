@@ -148,6 +148,7 @@ func (p *Pool) open(ctx context.Context, s *server, c *conn, cfg ServerConfig) {
 		close(c.ready)
 		return
 	}
+	p.listed(ctx, s, lists)
 	info := client.Info()
 	s.addLog("eika", "info", fmt.Sprintf("connected: %s %s over %s", info.Era, info.Version, info.Transport))
 	if client.listens() {
@@ -308,10 +309,14 @@ func (p *Pool) relist(s *server, c *conn) {
 	lists := p.catalog(ctx, client)
 	s.mu.Lock()
 	c.lists = lists
-	if s.conn == c {
+	current := s.conn == c
+	if current {
 		s.catalog = lists
 	}
 	s.mu.Unlock()
+	if current {
+		p.listed(ctx, s, lists)
+	}
 	p.emit(s)
 }
 
@@ -398,5 +403,15 @@ func (c *conn) close() {
 	}
 	if c.client != nil {
 		c.client.Close()
+	}
+}
+
+// listed hands what a server listed to Options.Listed, when there is one.
+func (p *Pool) listed(ctx context.Context, s *server, lists Catalog) {
+	if p.opts.Listed == nil || lists.Errors["tools/list"] != "" {
+		return
+	}
+	if err := p.opts.Listed(ctx, s.id, lists.Tools); err != nil {
+		s.addLog("eika", "error", fmt.Sprintf("record the tools: %v", err))
 	}
 }

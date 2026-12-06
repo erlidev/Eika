@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/erlidev/eika/internal/event"
 	"github.com/erlidev/eika/internal/executor/sandbox"
 	"github.com/erlidev/eika/internal/mcp/mcptest"
+	"github.com/erlidev/eika/internal/sentry"
 )
 
 // The MCP wire shapes the tests decode, written out as the other wire types
@@ -377,5 +379,43 @@ func TestAStdioMCPServerRunsInThePluginComputer(t *testing.T) {
 	a.connectMCP(t, server.ID)
 	if got := a.host.started(); !slices.Equal(got, []string{plugin, plugin}) {
 		t.Errorf("started in %v", got)
+	}
+}
+
+func TestListedPluginToolsGetAProposedSetting(t *testing.T) {
+	a := newAPI(t)
+	tool := func(name, def string) mcptest.Tool {
+		return mcptest.Tool{Definition: json.RawMessage(def), Call: echoTool(name).Call}
+	}
+	mail := &mcptest.Server{Name: "mail", Tools: []mcptest.Tool{
+		tool("list", `{"name":"list","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}`),
+		tool("send", `{"name":"send","inputSchema":{"type":"object","properties":{"to":{"type":"string"}}}}`),
+		tool("purge", `{"name":"purge","inputSchema":{"type":"object"},"annotations":{"destructiveHint":true}}`),
+	}}
+	server := a.addMCPServer(t, map[string]any{"name": "mail", "kind": "http", "url": a.serveMCP(t, mail)})
+	a.connectMCP(t, server.ID)
+
+	settings := func() map[string]string {
+		rows, err := a.store.PluginTools(t.Context(), server.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, r := range rows {
+			out[r.Tool] = string(r.Setting) + ":" + r.DestinationArg
+		}
+		return out
+	}
+	want := map[string]string{"list": "allow:", "send": "known:to", "purge": "ask:"}
+	if got := settings(); !maps.Equal(got, want) {
+		t.Fatalf("proposed = %v, want %v", got, want)
+	}
+	// The user's choice stays when the server lists its tools again.
+	if err := a.store.SetPluginTool(t.Context(), server.ID, "send", sentry.ToolAsk, "to"); err != nil {
+		t.Fatal(err)
+	}
+	a.connectMCP(t, server.ID)
+	if got := settings()["send"]; got != "ask:to" {
+		t.Errorf("after relisting, send = %s, want the user's ask", got)
 	}
 }

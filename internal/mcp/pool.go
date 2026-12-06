@@ -114,6 +114,9 @@ type Options struct {
 	HTTPClient *http.Client
 	// Launcher starts stdio servers; without one they cannot run.
 	Launcher Launcher
+	// Listed receives every list of a server's tools, as a connection or a
+	// change notification read it. Nil drops them.
+	Listed func(ctx context.Context, serverID string, tools []Tool) error
 	// Client is how Eika introduces itself to a server.
 	Client Implementation
 	// PublicURL is the https address the deployment is reached at, where a

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,6 +14,7 @@ import (
 	"github.com/erlidev/eika/internal/event"
 	"github.com/erlidev/eika/internal/mcp"
 	"github.com/erlidev/eika/internal/secret"
+	"github.com/erlidev/eika/internal/sentry"
 	"github.com/erlidev/eika/internal/store"
 )
 
@@ -60,5 +63,34 @@ func NewMCP(cfg config.Config, st *store.Store, secrets *secret.Box, srv func() 
 	if srv != nil {
 		opts.Launcher = mcpLauncher{server: srv}
 	}
+	if st != nil {
+		opts.Listed = func(ctx context.Context, id string, tools []mcp.Tool) error {
+			return st.ProposePluginTools(ctx, proposedTools(id, tools))
+		}
+	}
 	return mcp.NewPool(opts)
+}
+
+// proposedTools is the setting each listed tool of a server starts with, with
+// the hashes of its description and schema as listed.
+func proposedTools(serverID string, tools []mcp.Tool) []store.PluginToolRow {
+	out := make([]store.PluginToolRow, 0, len(tools))
+	for _, t := range tools {
+		hints := sentry.ToolHints{Schema: t.InputSchema}
+		if a := t.Annotations; a != nil {
+			hints.ReadOnly, hints.Destructive, hints.OpenWorld = a.ReadOnlyHint, a.DestructiveHint, a.OpenWorldHint
+		}
+		p := sentry.ProposeTool(hints)
+		out = append(out, store.PluginToolRow{
+			ServerID: serverID, Tool: t.Name, Setting: p.Setting, DestinationArg: p.DestinationArg, ReadOnly: p.ReadOnly,
+			DescriptionHash: textHash(t.Description), SchemaHash: textHash(string(t.InputSchema)),
+		})
+	}
+	return out
+}
+
+// textHash is the hex SHA-256 of text.
+func textHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
 }

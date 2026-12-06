@@ -3160,3 +3160,11 @@ through the proxy and 512 MiB. The pool no longer keys stdio connections by
 computer; `computer_id` is gone from the connect, resource and prompt routes,
 and `computers` from the server body. The Plugins page starts a stdio server
 with a Start button.
+
+## P11-02: Plugin tool settings
+
+`plugin_tools` (migration 0045) holds each tool's setting, destination argument
+and description and schema hashes, proposed by `sentry.ProposeTool` when the
+pool first lists the tool (`mcp.Options.Listed`) and never overwritten.
+`Decide` reads it for `KindPlugin`; `ask`, `known` and an unlisted tool ask,
+which is a deny until P11-06. Plugin arguments are checked for credentials.

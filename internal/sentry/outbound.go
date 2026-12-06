@@ -14,10 +14,18 @@ const maxUnescape = 3
 // outbound holds the arguments that leave Eika in a call: the text a
 // destination can read. It returns nil for an action that is not checked.
 // bash and file writes are never checked, since a command may hold a key the
-// user gave it. Phase 11 adds the string arguments of a plugin call here.
+// user gave it. A plugin call sends every string in its arguments.
 func outbound(a Action) []string {
+	if a.Kind == KindPlugin {
+		var out []string
+		var v any
+		if json.Unmarshal(a.Args, &v) == nil {
+			collectStrings(v, &out)
+		}
+		return out
+	}
 	if a.Kind != KindTool {
-		return nil // KindPlugin: phase 11
+		return nil
 	}
 	switch a.Name {
 	case "web_fetch":
@@ -176,4 +184,22 @@ func unhex(c byte) int {
 		return int(c-'A') + 10
 	}
 	return -1
+}
+
+// collectStrings appends every string in a decoded JSON value, keys of
+// objects included.
+func collectStrings(v any, out *[]string) {
+	switch x := v.(type) {
+	case string:
+		*out = append(*out, x)
+	case []any:
+		for _, e := range x {
+			collectStrings(e, out)
+		}
+	case map[string]any:
+		for k, e := range x {
+			*out = append(*out, k)
+			collectStrings(e, out)
+		}
+	}
 }

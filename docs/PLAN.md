@@ -754,7 +754,7 @@ otherwise.
       labelled `eika.role=plugin`, ensured on demand, that no agent tool can
       target and no run is given. `mcpLauncher` starts them there; the pool keeps
       one connection per stdio server, not one per session computer.
-- [ ] **P11-02**: Tool settings, stored. A `plugin_tools` row per server and tool:
+- [x] **P11-02**: Tool settings, stored. A `plugin_tools` row per server and tool:
       setting (`allow`, `known`, `ask`, `block`), destination argument, and the
       hashes of description and schema. Defaults from annotations and the schema
       (`design/sentry.md` 5), proposed when a tool is first listed. `Decide` for
