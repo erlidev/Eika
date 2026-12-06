@@ -915,6 +915,15 @@ runs.begin -> mcp.Pool.Tools(ctx, computer)
   `block` denies, and `ask`, `known` and a tool with no row ask, which Core
   treats as a deny until approvals exist. Every string in a plugin call's
   arguments is checked for credentials first.
+- **Tool changes** (`store/plugin_tools.go`, migration 0046): each listing
+  after the first compares hashes; a differing tool gets one open
+  `plugin_tool_changes` row (a unique index keeps it one per text) and the
+  Inbox count moves. The description and schema are screened in the
+  background with `CheckRoutine`, first listing and changes alike, and the
+  score and hit land on the row or the change. Marking a change seen copies
+  its text and hashes to the tool. The Plugins page edits setting and
+  destination argument (`PATCH .../tools/{tool}`) and badges a screen hit;
+  the Inbox shows changes before and after.
 - **Tools**: `Pool.Tools` waits at most 15 s and returns
   `mcp__<server>__<tool>` (hashed to 64 chars), plus `mcp_list_resources`
   and `mcp_read_resource` when a server has resources; every tool is

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/erlidev/eika/internal/mcp"
 	"github.com/erlidev/eika/internal/sentry"
+	"github.com/erlidev/eika/internal/store"
 	"github.com/erlidev/eika/internal/tool"
 	"github.com/erlidev/eika/internal/tool/builtin"
 )
@@ -191,4 +193,67 @@ func (s *Server) pluginCatalog(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	return pluginCatalogHeading + "\n" + strings.Join(lines, "\n"), nil
+}
+
+// pluginScreenTimeout bounds the screening of one listing's new text.
+const pluginScreenTimeout = time.Minute
+
+// recordPluginTools records a server's listing: new tools get their proposed
+// setting, and a tool whose text changed gets an Inbox entry while it keeps
+// working. The new text is screened in the background, so a guard that is
+// slow never holds up the connection.
+func (s *Server) recordPluginTools(ctx context.Context, serverID string, tools []mcp.Tool) error {
+	if s.deps.Store == nil {
+		return nil
+	}
+	listing := toolListing(serverID, tools)
+	got, err := s.deps.Store.RecordPluginTools(ctx, listing)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(got, func(l store.ListedTool) bool { return l.ChangeID != "" }) {
+		s.publishInboxCount(ctx)
+	}
+	if len(got) > 0 {
+		go s.screenPluginTools(listing, got)
+	}
+	return nil
+}
+
+// screenPluginTools screens the text of the tools a listing added or
+// changed, and records each result.
+func (s *Server) screenPluginTools(listing []store.PluginToolListing, got []store.ListedTool) {
+	checker, ok := s.gate.(sentry.RoutineChecker)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), pluginScreenTimeout)
+	defer cancel()
+	byTool := map[string]store.PluginToolListing{}
+	for _, l := range listing {
+		byTool[l.Tool] = l
+	}
+	for _, g := range got {
+		l := byTool[g.Tool]
+		// The screen that checks stored prompts checks this text too: it is
+		// kept, and reaches the model as it is through plugin_find.
+		w, err := checker.CheckRoutine(ctx, l.Description+"\n\n"+l.Schema)
+		if err != nil {
+			s.log.Warn("screen a plugin tool", "server_id", l.ServerID, "tool", l.Tool, "error", err)
+			continue
+		}
+		var score *float64
+		if !w.Unscanned {
+			score = &w.MaxScore
+		}
+		hit := len(w.Spans) > 0
+		if g.New {
+			err = s.deps.Store.SetPluginToolScreen(ctx, l.ServerID, l.Tool, score, hit)
+		} else {
+			err = s.deps.Store.SetPluginToolChangeScreen(ctx, g.ChangeID, score, hit)
+		}
+		if err != nil {
+			s.log.Warn("record a plugin tool screen", "server_id", l.ServerID, "tool", l.Tool, "error", err)
+		}
+	}
 }

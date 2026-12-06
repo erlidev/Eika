@@ -5,6 +5,7 @@
  * pin is limited to 12 memories and 3,000 tokens (counted here as 4 characters
  * a token, which the real server does with the model's own counter).
  */
+import { inboxPending } from "../world.ts";
 import { badUtf8, fail, ok } from "./context.ts";
 import type { RouteContext } from "./context.ts";
 import type { Memory, MemoryType } from "../../../src/api/types.ts";
@@ -47,13 +48,7 @@ export function memoryRoutes({ w, on, now, emit, event }: RouteContext): void {
   /** changed publishes what the server does after a durable change: memory.changed, then the pending count. */
   const changed = (name: string, state: string) => {
     emit(event("memory.changed", "inbox", state === "" ? { name } : { name, state }));
-    emit(
-      event("inbox.count", "inbox", {
-        pending:
-          w.memories.filter((m) => m.state === "pending").length +
-          w.tripwires.filter((t) => t.status === "open").length,
-      }),
-    );
+    emit(event("inbox.count", "inbox", { pending: inboxPending(w) }));
   };
   const touch = (m: Memory) => {
     m.updated = now();
@@ -333,9 +328,7 @@ export function memoryRoutes({ w, on, now, emit, event }: RouteContext): void {
       .filter((m) => m.state === "pending")
       .toSorted((a, b) => b.updated.localeCompare(a.updated) || a.name.localeCompare(b.name));
 
-  on("GET", "/api/inbox/count", () =>
-    ok({ pending: pending().length + w.tripwires.filter((t) => t.status === "open").length }),
-  );
+  on("GET", "/api/inbox/count", () => ok({ pending: inboxPending(w) }));
 
   on("GET", "/api/inbox/memories", ({ query: q, rawQuery }) => {
     const bad = query(rawQuery, ["limit", "after"]);

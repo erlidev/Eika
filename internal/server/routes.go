@@ -83,6 +83,8 @@ func (s *Server) resourceRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/inbox/tripwires/{id}/fine", s.handleTripwireFine)
 	api.HandleFunc("POST /api/inbox/tripwires/{id}/stop", s.handleTripwireStop)
 	api.HandleFunc("GET /api/tripwires/counts", s.handleTripwireCounts)
+	api.HandleFunc("GET /api/inbox/plugins", s.handlePluginChanges)
+	api.HandleFunc("POST /api/inbox/plugins/{id}/seen", s.handleSeePluginChange)
 
 	api.HandleFunc("POST /api/skills", s.handleInstallSkill)
 	api.HandleFunc("GET /api/skills", s.handleListSkills)
@@ -160,6 +162,7 @@ func (s *Server) resourceRoutes(api *http.ServeMux) {
 		api.HandleFunc("PATCH /api/mcp/servers/{id}", s.handleUpdateMCPServer)
 		api.HandleFunc("DELETE /api/mcp/servers/{id}", s.handleDeleteMCPServer)
 		api.HandleFunc("POST /api/mcp/servers/{id}/connect", s.handleConnectMCPServer)
+		api.HandleFunc("PATCH /api/mcp/servers/{id}/tools/{tool}", s.handleUpdatePluginTool)
 		api.HandleFunc("POST /api/mcp/servers/{id}/authorize", s.handleAuthorizeMCPServer)
 		api.HandleFunc("DELETE /api/mcp/servers/{id}/authorization", s.handleSignOutMCPServer)
 		api.HandleFunc("POST /api/mcp/servers/{id}/resources/read", s.handleReadMCPResource)

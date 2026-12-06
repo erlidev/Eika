@@ -1125,6 +1125,14 @@ old URL; the registered client is kept. The server's connections end and an enab
 a bad field, a field of the other kind, or a `null` for a name with no
 stored value; `409` when the name is taken.
 
+### `PATCH /api/mcp/servers/{id}/tools/{tool}`
+
+Body `{setting, destination_arg}`: how Sentry decides the tool when an agent
+calls it, and the argument whose value is where the tool reaches (`""` for
+none, at most 256 characters). Returns the tool's `setting` object (200). 400
+for an unknown setting, 404 for a tool the server has not listed. Audited as a
+`setting` event of kind `plugin_tool`.
+
 ### `DELETE /api/mcp/servers/{id}`
 
 Removes the server, its credentials, and its connections, and emits
@@ -1245,7 +1253,7 @@ which an authorization server fetches to learn who Eika is. Served only when
 |---|---|---|
 | `server` | MCPServer | The server and its state. |
 | `connection` | object, optional | What the latest successful connection learned; absent before one. `era` (`modern` for the 2026-07-28 revision, `legacy` for an initialize-based one), `transport` (`streamable_http`, `sse`, or `stdio`), `protocol_version`, `supported_versions` (a modern server's list), `server_info` (`name`, `title`, `version`, `description`, `website_url`), `capabilities` (booleans `tools`, `tools_list_changed`, `resources`, `resources_subscribe`, `resources_list_changed`, `prompts`, `prompts_list_changed`, `logging`, `completions`, and the string arrays `experimental` and `extensions`), and `instructions`. |
-| `tools` | array | Every tool the server lists: `name` (the server's), `exposed_name` (what the model calls it), `title`, `description`, `input_schema`, `output_schema`, `annotations` (`title` and the nullable booleans `read_only`, `destructive`, `idempotent`, `open_world`, which are the server's own claims), and `enabled` (false for one in `disabled_tools`). |
+| `tools` | array | Every tool the server lists: `name` (the server's), `exposed_name` (what the model calls it), `title`, `description`, `input_schema`, `output_schema`, `annotations` (`title` and the nullable booleans `read_only`, `destructive`, `idempotent`, `open_world`, which are the server's own claims), `enabled` (false for one in `disabled_tools`), and `setting`: null before the tool's first listing is recorded, else `setting` (`allow`, `known`, `ask` or `block`), `destination_arg` (`""` for none), `screen_score` (null when the screen did not score the description and schema) and `screen_hit`. |
 | `excluded_tools` | array | Tools listed but never offered, with `name` and `reason`: a modern server's tool whose `x-mcp-header` annotations break the rules. |
 | `resources` | array | `uri`, `name`, `title`, `description`, `mime_type`, `size`. |
 | `resource_templates` | array | `uri_template`, `name`, `title`, `description`, `mime_type`. |
@@ -1631,7 +1639,8 @@ answer.
 ### `GET /api/inbox/count`
 
 Returns `{pending: integer}` (200): what waits for an answer, the memories in
-state `pending` plus the open tripwire entries.
+state `pending` plus the open tripwire entries plus the unseen plugin tool
+changes.
 
 ### `GET /api/inbox/memories`
 
@@ -1698,6 +1707,35 @@ for an entry already answered.
 nothing to abort, and the entry closes the same way. Either way no host becomes
 known. No body. Returns the entry (200). 404 for an unknown id; 409 for an entry
 already answered.
+
+### Plugin tool changes
+
+A plugin tool whose description or schema hashes differ from the ones stored
+when it was first listed (or last marked seen) opens one change; listing the
+same text again does not open another. The tool keeps working with its
+setting. The new text is screened in the background; until that finishes,
+`screen_score` is null. A change is:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The change. |
+| `server_id`, `plugin` | string | The server and its name. |
+| `tool` | string | The tool's name on the server. |
+| `old_description`, `description` | string | The description before and now. |
+| `schema` | string | The input schema now, as JSON text. |
+| `screen_score` | number or null | The screen's highest score for the new text; null when not scored. |
+| `screen_hit` | boolean | Part of the new text scored at or over the threshold. |
+| `created_at` | string | When the change was seen, RFC 3339. |
+
+### `GET /api/inbox/plugins`
+
+Returns `{changes}` (200): the unseen changes, newest first.
+
+### `POST /api/inbox/plugins/{id}/seen`
+
+Marks a change seen: the new text and hashes become the tool's, so later
+listings compare with them. No body; 204. 404 for an unknown id or a change
+already seen. Publishes `inbox.count`.
 
 ### `GET /api/tripwires/counts`
 

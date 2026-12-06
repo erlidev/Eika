@@ -60,7 +60,11 @@ func (s *Server) inboxTotal(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	t, err := s.deps.Store.CountOpenTripwireEntries(ctx)
-	return n + t, err
+	if err != nil {
+		return 0, err
+	}
+	c, err := s.deps.Store.CountOpenPluginToolChanges(ctx)
+	return n + t + c, err
 }
 
 func (s *Server) pendingCount(ctx context.Context) (int, error) {

@@ -764,7 +764,7 @@ otherwise.
       tools `plugin_find` and `plugin_call`, for `eika` only. A call goes through
       `Decide` as `KindPlugin` with its destination, and its result through
       ingest as `SourcePlugin`. A plugin that fails gives a normal tool error.
-- [ ] **P11-04**: The Plugins page shows each tool's setting and destination
+- [x] **P11-04**: The Plugins page shows each tool's setting and destination
       argument and changes them. The description and schema are screened when
       first listed; a later change keeps the tool working, adds one Inbox entry,
       and the page shows a screen hit.
@@ -1028,7 +1028,7 @@ and `design/sentry.md` sections 3 ("The first-seen index") and 7.
       them there.
 - [x] Catalog in `eika`'s preamble, and the tools `plugin_find` and `plugin_call`,
       for `eika` only.
-- [ ] Tool settings: each plugin tool is `allow`, `known`, `ask` or `block`, and
+- [x] Tool settings: each plugin tool is `allow`, `known`, `ask` or `block`, and
       may have a destination argument, proposed from its schema. Defaults follow
       the table in `design/sentry.md` 5. The Plugins page shows and changes them.
       A tool's description and schema are hashed and screened when the plugin is

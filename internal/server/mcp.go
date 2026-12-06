@@ -283,7 +283,12 @@ func (s *Server) writeMCPDetails(w http.ResponseWriter, r *http.Request, id stri
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, s.log, http.StatusOK, s.asMCPDetails(row, d))
+	settings, err := s.deps.Store.PluginTools(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, s.log, http.StatusOK, s.asMCPDetails(row, d, settings))
 }
 
 // mcpFailure reports a failure of an MCP server or its authorization

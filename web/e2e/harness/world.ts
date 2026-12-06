@@ -32,6 +32,7 @@ import type {
   Withheld,
   Memory,
   RunCheckpoint,
+  PluginChange,
   TripwireEntry,
   Skill,
   Provider,
@@ -149,6 +150,8 @@ export type World = {
   checkpoints: Record<string, RunCheckpoint["label"][]>;
   /** tripwires is GET /api/inbox/tripwires: every entry; the route lists the open ones. */
   tripwires: TripwireEntry[];
+  /** pluginChanges is GET /api/inbox/plugins: the plugin tool changes nobody has seen. */
+  pluginChanges: PluginChange[];
   /** skills is GET /api/skills: every installed skill, in any order; the route sorts. */
   skills: Skill[];
   routines: Routine[];
@@ -184,6 +187,15 @@ export type World = {
 export const fixedNow = "2026-03-14T15:00:00.000Z";
 
 /** minutesAgo formats a time before fixedNow, for seeding timestamps. */
+/** inboxPending is the Inbox badge: pending memories, open tripwire entries, unseen plugin changes. */
+export function inboxPending(w: World): number {
+  return (
+    w.memories.filter((m) => m.state === "pending").length +
+    w.tripwires.filter((t) => t.status === "open").length +
+    w.pluginChanges.length
+  );
+}
+
 export function minutesAgo(minutes: number): string {
   return new Date(Date.parse(fixedNow) - minutes * 60_000).toISOString();
 }
@@ -299,6 +311,7 @@ export function emptyWorld(): World {
     projectInstructionVersions: {},
     memories: [],
     tripwires: [],
+    pluginChanges: [],
     checkpointed: false,
     checkpoints: {},
     skills: [],

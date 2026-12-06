@@ -3526,3 +3526,17 @@ after the loop's own decision on `plugin_call`, because only it knows the
 plugin, tool and destination. A tool that does not exist is reported as such
 before the gate, so the model learns the name is wrong rather than that it was
 refused.
+
+## A changed plugin tool keeps working (P11-04)
+
+A tool whose description or schema changes after it was first listed keeps
+its setting and keeps running; the change is an Inbox entry with the text
+before and after and the screen's verdict, not a block. Blocking would break
+every plugin on each harmless rewording, and the setting, not the text, is
+what decides a call: the description only steers the model, and the screen
+flags text written to steer it. The entry is informational ("Seen"), and the
+user changes the setting on the Plugins page if the change is not welcome.
+One open change per text keeps a server that flips between two versions from
+filling the Inbox. Screening runs in the background so a listing never waits
+on the guard; a screen that is down leaves the score null rather than
+blocking.

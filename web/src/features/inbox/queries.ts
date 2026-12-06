@@ -12,7 +12,9 @@ import {
   getInboxCount,
   listInboxMemories,
   listInboxTripwires,
+  listPluginChanges,
   rejectMemory,
+  seePluginChange,
 } from "@/api/routes";
 import { eventStream } from "@/api/stream";
 import type {
@@ -20,6 +22,7 @@ import type {
   InboxCount,
   InboxPage,
   Memory,
+  PluginChanges,
   TripwireEntries,
   TripwireEntry,
 } from "@/api/types";
@@ -53,6 +56,14 @@ export function useInboxTripwires(): UseQueryResult<TripwireEntries> {
   });
 }
 
+/** useInboxPlugins lists the plugin tools whose description or schema changed, newest first. */
+export function useInboxPlugins(): UseQueryResult<PluginChanges> {
+  return useQuery({
+    queryKey: queryKeys.inboxPlugins(),
+    queryFn: ({ signal }) => listPluginChanges(signal),
+  });
+}
+
 /**
  * useInboxEvents keeps the badge and the lists current: `inbox.count` is the
  * badge, `memory.changed` and `tripwire.changed` make a list stale, and what a dropped or
@@ -68,7 +79,11 @@ export function useInboxEvents(): void {
       return;
     }
     const count = payloadOf(e, "inbox.count");
-    if (count) client.setQueryData<InboxCount>(queryKeys.inboxCount(), { pending: count.pending });
+    if (count) {
+      client.setQueryData<InboxCount>(queryKeys.inboxCount(), { pending: count.pending });
+      // A plugin change has no event of its own: the count moves when one opens or is seen.
+      void client.invalidateQueries({ queryKey: queryKeys.inboxPlugins() });
+    }
     if (payloadOf(e, "memory.changed")) {
       void client.invalidateQueries({ queryKey: queryKeys.inboxList() });
     }
@@ -121,6 +136,15 @@ export function useAnswerTripwire(): UseMutationResult<
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ id, answer }) => answerTripwire(id, answer),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.inbox() }),
+  });
+}
+
+/** useSeePluginChange marks a plugin tool change seen. */
+export function useSeePluginChange(): UseMutationResult<void, Error, string> {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: seePluginChange,
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.inbox() }),
   });
 }

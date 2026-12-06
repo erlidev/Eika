@@ -3,6 +3,7 @@
  * writes it. "This was fine" closes an open entry; "stop the run" closes it
  * as stopped, aborting the run only if it is still going.
  */
+import { inboxPending } from "../world.ts";
 import { fail, ok } from "./context.ts";
 import type { RouteContext } from "./context.ts";
 import type { TripwireEntry } from "../../../src/api/types.ts";
@@ -36,13 +37,7 @@ export function tripwireRoutes({ w, on, now, emit, event }: RouteContext): void 
     entry.answered_at = now();
     entry.running = false;
     emit(event("tripwire.changed", "inbox", { id: entry.id, status }));
-    emit(
-      event("inbox.count", "inbox", {
-        pending:
-          w.memories.filter((m) => m.state === "pending").length +
-          w.tripwires.filter((t) => t.status === "open").length,
-      }),
-    );
+    emit(event("inbox.count", "inbox", { pending: inboxPending(w) }));
     return ok(entry);
   };
   on("POST", "/api/inbox/tripwires/{id}/fine", ({ params }) => answer(params[0], "fine"));

@@ -6,7 +6,7 @@
 import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 
-import type { MCPPrompt, MCPServerDetails, MCPTool } from "@/api/types";
+import type { MCPPrompt, MCPServerDetails, MCPTool, PluginToolSetting } from "@/api/types";
 import { ActionError, Notice } from "@/components/Notice";
 import { OutputBlock } from "@/components/OutputBlock";
 import { Badge } from "@/components/ui/badge";
@@ -14,10 +14,22 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { ContentBlocks } from "@/features/mcp/ContentBlocks";
 import { toolFlags, withDisabled } from "@/features/mcp/describe";
-import { useGetMCPPrompt, useReadMCPResource, useUpdateMCPServer } from "@/features/mcp/queries";
+import {
+  useGetMCPPrompt,
+  useReadMCPResource,
+  useUpdateMCPServer,
+  useUpdatePluginTool,
+} from "@/features/mcp/queries";
 import { formatBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -61,14 +73,16 @@ export function ToolsTab({ details }: ToolsTabProps) {
         <NotListed details={details} what="tools" />
       ) : (
         <p className="text-muted-foreground text-xs">
-          A tool that is off is left out of every run. The labels are the server&apos;s own claims
-          about a tool, not guarantees.
+          A tool that is off is left out of every run. A tool that is on is run, asked about, or
+          refused when an agent calls it, by its setting. The labels are the server&apos;s own
+          claims about a tool, not guarantees.
         </p>
       )}
       <ul className="space-y-1.5" aria-label={`${server.name} tools`}>
         {tools.map((tool) => (
           <ToolRow
             key={tool.name}
+            serverId={server.id}
             tool={tool}
             on={!disabled.includes(tool.name)}
             busy={update.isPending}
@@ -108,13 +122,14 @@ export function ToolsTab({ details }: ToolsTabProps) {
 }
 
 type ToolRowProps = {
+  serverId: string;
   tool: MCPTool;
   on: boolean;
   busy: boolean;
   onChange: (on: boolean) => void;
 };
 
-function ToolRow({ tool, on, busy, onChange }: ToolRowProps) {
+function ToolRow({ serverId, tool, on, busy, onChange }: ToolRowProps) {
   const id = `mcp-tool-${tool.name}`;
   const flags = toolFlags(tool.annotations);
   const title = tool.title ?? tool.annotations?.title;
@@ -126,6 +141,14 @@ function ToolRow({ tool, on, busy, onChange }: ToolRowProps) {
             <Label htmlFor={id} className="font-mono text-xs">
               {tool.name}
             </Label>
+            {tool.setting?.screen_hit === true && (
+              <Badge
+                variant="outline"
+                className="border-destructive/40 text-destructive h-4 px-1 text-2xs"
+              >
+                screen hit
+              </Badge>
+            )}
             {flags.map((flag) => (
               <Badge
                 key={flag}
@@ -146,6 +169,15 @@ function ToolRow({ tool, on, busy, onChange }: ToolRowProps) {
         </div>
         <Switch id={id} checked={on} disabled={busy} onCheckedChange={onChange} />
       </div>
+      {tool.setting !== null && on && (
+        <ToolSettingForm
+          key={tool.setting.destination_arg}
+          serverId={serverId}
+          tool={tool.name}
+          setting={tool.setting.setting}
+          destinationArg={tool.setting.destination_arg}
+        />
+      )}
       <Collapsible className="border-t">
         <CollapsibleTrigger className="group hover:bg-accent focus-visible:ring-ring flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs transition-colors focus-visible:ring-1 focus-visible:outline-none">
           <ChevronRight
@@ -175,6 +207,85 @@ function ToolRow({ tool, on, busy, onChange }: ToolRowProps) {
   );
 }
 
+/** settingLabels say what each setting does when an agent calls the tool. */
+const settingLabels: Record<PluginToolSetting, string> = {
+  allow: "Run it",
+  known: "Run it for known destinations, else ask",
+  ask: "Ask each time",
+  block: "Refuse it",
+};
+
+type ToolSettingFormProps = {
+  serverId: string;
+  tool: string;
+  setting: PluginToolSetting;
+  destinationArg: string;
+};
+
+/** ToolSettingForm changes how Sentry decides a tool, and which argument names where it reaches. */
+function ToolSettingForm({ serverId, tool, setting, destinationArg }: ToolSettingFormProps) {
+  const update = useUpdatePluginTool();
+  const [dest, setDest] = useState(destinationArg);
+  const save = (next: PluginToolSetting, arg: string) => {
+    update.mutate({ id: serverId, tool, input: { setting: next, destination_arg: arg.trim() } });
+  };
+  const settingId = `mcp-tool-setting-${tool}`;
+  const destId = `mcp-tool-dest-${tool}`;
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2 border-t p-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(setting, dest);
+      }}
+    >
+      <div className="space-y-1">
+        <Label htmlFor={settingId} className="text-2xs text-muted-foreground">
+          When an agent calls it
+        </Label>
+        <Select
+          value={update.isPending ? update.variables.input.setting : setting}
+          disabled={update.isPending}
+          onValueChange={(v) => {
+            save(v as PluginToolSetting, dest);
+          }}
+        >
+          <SelectTrigger id={settingId} size="sm" className="w-64 text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {(Object.keys(settingLabels) as PluginToolSetting[]).map((k) => (
+              <SelectItem key={k} value={k} className="text-xs">
+                {settingLabels[k]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={destId} className="text-2xs text-muted-foreground">
+          Destination argument
+        </Label>
+        <Input
+          id={destId}
+          value={dest}
+          placeholder="none"
+          className="h-8 w-40 font-mono text-xs"
+          onChange={(e) => {
+            setDest(e.target.value);
+          }}
+        />
+      </div>
+      {dest.trim() !== destinationArg && (
+        <Button type="submit" size="xs" variant="outline" disabled={update.isPending}>
+          Save
+        </Button>
+      )}
+      {update.isError && <ActionError action={`change ${tool}`} error={update.error} />}
+    </form>
+  );
+}
+
 type ServesProps = {
   details: MCPServerDetails;
 };
@@ -184,8 +295,6 @@ export function ResourcesTab({ details }: ServesProps) {
   const read = useReadMCPResource();
   const resources = details.resources ?? [];
   const templates = details.resource_templates ?? [];
-  // A stdio server is asked inside a sandbox, which only a run starts.
-  const needsComputer = server.kind === "stdio";
   return (
     <div className="space-y-3">
       <ListError details={details} method="resources/list" />
@@ -214,7 +323,7 @@ export function ResourcesTab({ details }: ServesProps) {
                     size="xs"
                     variant="outline"
                     aria-label={`Read ${r.title ?? r.name}`}
-                    disabled={read.isPending || needsComputer}
+                    disabled={read.isPending}
                     onClick={() => {
                       read.mutate({ id: server.id, uri: r.uri });
                     }}
@@ -251,37 +360,21 @@ export function ResourcesTab({ details }: ServesProps) {
           </ul>
         </section>
       )}
-      {needsComputer && resources.length > 0 && (
-        <p className="text-muted-foreground text-xs">
-          A stdio server runs inside a sandbox, so its resources are read while a chat uses it.
-        </p>
-      )}
     </div>
   );
 }
 
 export function PromptsTab({ details }: ServesProps) {
   const prompts = details.prompts ?? [];
-  const needsComputer = details.server.kind === "stdio";
   return (
     <div className="space-y-3">
       <ListError details={details} method="prompts/list" />
       {prompts.length === 0 && <NotListed details={details} what="prompts" />}
       <ul className="space-y-1.5" aria-label={`${details.server.name} prompts`}>
         {prompts.map((prompt) => (
-          <PromptRow
-            key={prompt.name}
-            serverId={details.server.id}
-            prompt={prompt}
-            disabled={needsComputer}
-          />
+          <PromptRow key={prompt.name} serverId={details.server.id} prompt={prompt} />
         ))}
       </ul>
-      {needsComputer && prompts.length > 0 && (
-        <p className="text-muted-foreground text-xs">
-          A stdio server runs inside a sandbox, so its prompts are tried while a chat uses it.
-        </p>
-      )}
     </div>
   );
 }
@@ -289,11 +382,10 @@ export function PromptsTab({ details }: ServesProps) {
 type PromptRowProps = {
   serverId: string;
   prompt: MCPPrompt;
-  disabled: boolean;
 };
 
 /** PromptRow is one prompt, with a form to render it with arguments. */
-function PromptRow({ serverId, prompt, disabled }: PromptRowProps) {
+function PromptRow({ serverId, prompt }: PromptRowProps) {
   const get = useGetMCPPrompt();
   const [values, setValues] = useState<Record<string, string>>({});
   const args = prompt.arguments ?? [];
@@ -323,7 +415,7 @@ function PromptRow({ serverId, prompt, disabled }: PromptRowProps) {
             className="space-y-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (missing || disabled) return;
+              if (missing) return;
               get.mutate({
                 id: serverId,
                 name: prompt.name,
@@ -353,7 +445,7 @@ function PromptRow({ serverId, prompt, disabled }: PromptRowProps) {
                 </div>
               );
             })}
-            <Button type="submit" size="xs" disabled={missing || disabled || get.isPending}>
+            <Button type="submit" size="xs" disabled={missing || get.isPending}>
               {get.isPending ? "Getting…" : "Get the prompt"}
             </Button>
           </form>

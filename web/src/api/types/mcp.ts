@@ -127,7 +127,42 @@ export type MCPTool = {
   annotations?: MCPToolAnnotations;
   /** enabled is false for a tool in the server's disabled_tools. */
   enabled: boolean;
+  /** setting is how Sentry decides the tool when an agent calls it; null before it is first listed. */
+  setting: PluginToolSettingState | null;
 };
+
+/** PluginToolSetting is how Sentry decides one plugin tool: run it, run it for known destinations, ask, or refuse. */
+export type PluginToolSetting = "allow" | "known" | "ask" | "block";
+
+/** PluginToolSettingState is a tool's setting with what the screen made of its description and schema. */
+export type PluginToolSettingState = {
+  setting: PluginToolSetting;
+  /** destination_arg is the argument that says where the tool reaches; "" for none. */
+  destination_arg: string;
+  /** screen_score is the screen's highest score; null when it did not score them. */
+  screen_score: number | null;
+  screen_hit: boolean;
+};
+
+/** UpdatePluginTool is the body of PATCH /api/mcp/servers/{id}/tools/{tool}. */
+export type UpdatePluginTool = { setting: PluginToolSetting; destination_arg: string };
+
+/** PluginChange is an Inbox entry: a plugin tool whose description or schema changed after it was first listed. */
+export type PluginChange = {
+  id: string;
+  server_id: string;
+  plugin: string;
+  tool: string;
+  old_description: string;
+  description: string;
+  schema: string;
+  screen_score: number | null;
+  screen_hit: boolean;
+  created_at: string;
+};
+
+/** PluginChanges is the body of GET /api/inbox/plugins. */
+export type PluginChanges = { changes: PluginChange[] | null };
 
 /** MCPResource is one resource a server lists. */
 export type MCPResource = {

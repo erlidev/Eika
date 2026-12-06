@@ -5,7 +5,7 @@
  */
 
 import type { ContentDetail, MCPServerDetails } from "../../../src/api/types.ts";
-import { syncMCPTools } from "../world.ts";
+import { inboxPending, syncMCPTools } from "../world.ts";
 import { fail, ok, str, strings } from "./context.ts";
 import type { Reply, RouteContext } from "./context.ts";
 
@@ -119,6 +119,29 @@ export function mcpRoutes(ctx: RouteContext): void {
     const d = mcpServer(params[0]);
     return "status" in d ? d : ok(d);
   });
+  const settings = ["allow", "known", "ask", "block"] as const;
+  on("PATCH", "/api/mcp/servers/{id}/tools/{tool}", ({ params, body }) => {
+    const d = mcpServer(params[0]);
+    if ("status" in d) return d;
+    const t = (d.tools ?? []).find((x) => x.name === params[1]);
+    if (t?.setting == null) return fail(404, "not_found", "the server never listed that tool");
+    const setting = settings.find((v) => v === body.setting);
+    if (setting === undefined) {
+      return fail(400, "invalid_request", "setting must be allow, known, ask or block");
+    }
+    t.setting = { ...t.setting, setting, destination_arg: str(body.destination_arg).trim() };
+    return ok(t.setting);
+  });
+
+  on("GET", "/api/inbox/plugins", () => ok({ changes: w.pluginChanges }));
+  on("POST", "/api/inbox/plugins/{id}/seen", ({ params }) => {
+    const i = w.pluginChanges.findIndex((c) => c.id === params[0]);
+    if (i < 0) return fail(404, "not_found", "no open change with that id");
+    w.pluginChanges.splice(i, 1);
+    ctx.emit(ctx.event("inbox.count", "inbox", { pending: inboxPending(w) }));
+    return { status: 204 };
+  });
+
   on("PATCH", "/api/mcp/servers/{id}", ({ params, body }) => {
     const d = mcpServer(params[0]);
     if ("status" in d) return d;

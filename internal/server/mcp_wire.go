@@ -120,6 +120,50 @@ type mcpToolBody struct {
 	Annotations  *mcpToolAnnotationsBody `json:"annotations,omitempty"`
 	// Enabled is false for a tool in the server's disabled_tools.
 	Enabled bool `json:"enabled"`
+	// Setting is how Sentry decides the tool when Eika calls it; null until
+	// the tool's first listing is recorded.
+	Setting *pluginToolSettingBody `json:"setting"`
+}
+
+// pluginToolSettingBody is how Sentry decides one plugin tool.
+type pluginToolSettingBody struct {
+	// Setting is allow, known, ask or block.
+	Setting string `json:"setting"`
+	// DestinationArg is the argument that says where the tool reaches, ""
+	// for none.
+	DestinationArg string `json:"destination_arg"`
+	// ScreenScore is the screen's highest score for the tool's description
+	// and schema as recorded; null when the guard did not score them.
+	ScreenScore *float64 `json:"screen_score"`
+	// ScreenHit is true when part of them scored at or over the threshold.
+	ScreenHit bool `json:"screen_hit"`
+}
+
+// updatePluginToolRequest is the body of PATCH
+// /api/mcp/servers/{id}/tools/{tool}.
+type updatePluginToolRequest struct {
+	Setting        string `json:"setting"`
+	DestinationArg string `json:"destination_arg"`
+}
+
+// pluginChangeBody is an Inbox entry for a plugin tool whose description or
+// schema changed after it was first listed.
+type pluginChangeBody struct {
+	ID             string    `json:"id"`
+	ServerID       string    `json:"server_id"`
+	Plugin         string    `json:"plugin"`
+	Tool           string    `json:"tool"`
+	OldDescription string    `json:"old_description"`
+	Description    string    `json:"description"`
+	Schema         string    `json:"schema"`
+	ScreenScore    *float64  `json:"screen_score"`
+	ScreenHit      bool      `json:"screen_hit"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// pluginChangesResponse is the body of GET /api/inbox/plugins.
+type pluginChangesResponse struct {
+	Changes []pluginChangeBody `json:"changes"`
 }
 
 // mcpToolAnnotationsBody are a server's hints about a tool. They are the
@@ -339,7 +383,7 @@ func (s *Server) asMCPServer(row store.MCPServer) mcpServerBody {
 }
 
 // asMCPDetails renders what the pool knows of a server on the wire.
-func (s *Server) asMCPDetails(row store.MCPServer, d mcp.Details) mcpServerDetails {
+func (s *Server) asMCPDetails(row store.MCPServer, d mcp.Details, settings []store.PluginToolRow) mcpServerDetails {
 	out := mcpServerDetails{
 		Server:            s.asMCPServer(row),
 		Tools:             []mcpToolBody{},
@@ -381,6 +425,9 @@ func (s *Server) asMCPDetails(row store.MCPServer, d mcp.Details) mcpServerDetai
 			InputSchema:  t.InputSchema,
 			OutputSchema: t.OutputSchema,
 			Enabled:      !slices.Contains(row.DisabledTools, t.Name),
+		}
+		if i := slices.IndexFunc(settings, func(r store.PluginToolRow) bool { return r.Tool == t.Name }); i >= 0 {
+			body.Setting = asPluginToolSetting(settings[i])
 		}
 		if len(body.InputSchema) == 0 {
 			body.InputSchema = json.RawMessage(`{}`)
@@ -477,4 +524,8 @@ func textList(list []string) []string {
 		return []string{}
 	}
 	return list
+}
+
+func asPluginToolSetting(r store.PluginToolRow) *pluginToolSettingBody {
+	return &pluginToolSettingBody{Setting: string(r.Setting), DestinationArg: r.DestinationArg, ScreenScore: r.ScreenScore, ScreenHit: r.ScreenHit}
 }

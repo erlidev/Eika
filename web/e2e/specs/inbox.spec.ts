@@ -224,3 +224,18 @@ test.describe("tripwire entries", () => {
     });
   });
 });
+
+test("a plugin tool that changed shows before and after, and seen closes it", async ({
+  open,
+  expectShot,
+}) => {
+  const eika = await open({ scenario: "inbox-plugins" });
+  const changed = card(eika, "github changed search_issues");
+  await expect(changed).toContainText("The screen flagged the new text");
+  await expect(badge(eika)).toContainText("1 unanswered");
+  await expectShot(eika, "inbox-plugins-desktop");
+  await changed.getByRole("button", { name: "Seen" }).click();
+  await expect(changed).toHaveCount(0);
+  expect(eika.mock.world.pluginChanges).toHaveLength(0);
+  await expect(eika.page.getByText("Nothing is waiting for you.")).toBeVisible();
+});

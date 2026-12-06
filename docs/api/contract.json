@@ -575,6 +575,33 @@
         ]
       }
     },
+    "GET /api/inbox/plugins": {
+      "status": 200,
+      "response": {
+        "object": {
+          "changes": {
+            "nullable": {
+              "array": {
+                "object": {
+                  "created_at": "string",
+                  "description": "string",
+                  "id": "string",
+                  "old_description": "string",
+                  "plugin": "string",
+                  "schema": "string",
+                  "screen_hit": "boolean",
+                  "screen_score": {
+                    "nullable": "number"
+                  },
+                  "server_id": "string",
+                  "tool": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "GET /api/inbox/tripwires": {
       "status": 200,
       "response": {
@@ -1009,6 +1036,18 @@
                   "input_schema": "any",
                   "name": "string",
                   "output_schema": "any",
+                  "setting": {
+                    "nullable": {
+                      "object": {
+                        "destination_arg": "string",
+                        "screen_hit": "boolean",
+                        "screen_score": {
+                          "nullable": "number"
+                        },
+                        "setting": "string"
+                      }
+                    }
+                  },
                   "title": "string"
                 },
                 "optional": [
@@ -3753,6 +3792,25 @@
         ]
       }
     },
+    "PATCH /api/mcp/servers/{id}/tools/{tool}": {
+      "status": 200,
+      "request": {
+        "object": {
+          "destination_arg": "string",
+          "setting": "string"
+        }
+      },
+      "response": {
+        "object": {
+          "destination_arg": "string",
+          "screen_hit": "boolean",
+          "screen_score": {
+            "nullable": "number"
+          },
+          "setting": "string"
+        }
+      }
+    },
     "PATCH /api/memories/{name}": {
       "status": 200,
       "request": {
@@ -4276,6 +4334,9 @@
         ]
       }
     },
+    "POST /api/inbox/plugins/{id}/seen": {
+      "status": 204
+    },
     "POST /api/inbox/tripwires/{id}/fine": {
       "status": 200,
       "response": {
@@ -4682,6 +4743,18 @@
                   "input_schema": "any",
                   "name": "string",
                   "output_schema": "any",
+                  "setting": {
+                    "nullable": {
+                      "object": {
+                        "destination_arg": "string",
+                        "screen_hit": "boolean",
+                        "screen_score": {
+                          "nullable": "number"
+                        },
+                        "setting": "string"
+                      }
+                    }
+                  },
                   "title": "string"
                 },
                 "optional": [

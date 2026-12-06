@@ -62,29 +62,30 @@ func NewMCP(cfg config.Config, st *store.Store, secrets *secret.Box, srv func() 
 	}
 	if srv != nil {
 		opts.Launcher = mcpLauncher{server: srv}
-	}
-	if st != nil {
 		opts.Listed = func(ctx context.Context, id string, tools []mcp.Tool) error {
-			return st.ProposePluginTools(ctx, proposedTools(id, tools))
+			if s := srv(); s != nil {
+				return s.recordPluginTools(ctx, id, tools)
+			}
+			return nil
 		}
 	}
 	return mcp.NewPool(opts)
 }
 
-// proposedTools is the setting each listed tool of a server starts with, with
-// the hashes of its description and schema as listed.
-func proposedTools(serverID string, tools []mcp.Tool) []store.PluginToolRow {
-	out := make([]store.PluginToolRow, 0, len(tools))
+// toolListing is a server's listed tools with the setting each would start
+// with and the hashes of its description and schema.
+func toolListing(serverID string, tools []mcp.Tool) []store.PluginToolListing {
+	out := make([]store.PluginToolListing, 0, len(tools))
 	for _, t := range tools {
 		hints := sentry.ToolHints{Schema: t.InputSchema}
 		if a := t.Annotations; a != nil {
 			hints.ReadOnly, hints.Destructive, hints.OpenWorld = a.ReadOnlyHint, a.DestructiveHint, a.OpenWorldHint
 		}
 		p := sentry.ProposeTool(hints)
-		out = append(out, store.PluginToolRow{
+		out = append(out, store.PluginToolListing{Schema: string(t.InputSchema), PluginToolRow: store.PluginToolRow{
 			ServerID: serverID, Tool: t.Name, Setting: p.Setting, DestinationArg: p.DestinationArg, ReadOnly: p.ReadOnly,
-			DescriptionHash: textHash(t.Description), SchemaHash: textHash(string(t.InputSchema)),
-		})
+			Description: t.Description, DescriptionHash: textHash(t.Description), SchemaHash: textHash(string(t.InputSchema)),
+		}})
 	}
 	return out
 }

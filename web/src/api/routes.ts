@@ -33,6 +33,8 @@ import type {
   NextPrediction,
   Models,
   OAuthCallback,
+  PluginChanges,
+  PluginToolSettingState,
   PostMessage,
   ProbeProvider,
   ProbeResponse,
@@ -59,6 +61,7 @@ import type {
   TestModel,
   TestModelResult,
   UpdateMCPServer,
+  UpdatePluginTool,
   UpdateModel,
   UpdateProvider,
   UpdateSession,
@@ -474,6 +477,18 @@ export function updateMCPServer(id: string, input: UpdateMCPServer): Promise<MCP
   });
 }
 
+/** updatePluginTool changes how Sentry decides one of a server's tools. */
+export function updatePluginTool(
+  id: string,
+  tool: string,
+  input: UpdatePluginTool,
+): Promise<PluginToolSettingState> {
+  return request<PluginToolSettingState>(
+    `/api/mcp/servers/${encodeURIComponent(id)}/tools/${encodeURIComponent(tool)}`,
+    { method: "PATCH", body: input },
+  );
+}
+
 /** deleteMCPServer removes an MCP server with its credentials and connections. */
 export function deleteMCPServer(id: string): Promise<void> {
   return requestEmpty(`/api/mcp/servers/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -660,6 +675,16 @@ export function rejectMemory(name: string, input: RejectMemoryRequest): Promise<
 /** listInboxTripwires lists the tripwire entries nobody has answered, newest first. */
 export function listInboxTripwires(signal?: AbortSignal): Promise<TripwireEntries> {
   return request<TripwireEntries>("/api/inbox/tripwires", { signal });
+}
+
+/** listPluginChanges lists the plugin tools whose description or schema changed, newest first. */
+export function listPluginChanges(signal?: AbortSignal): Promise<PluginChanges> {
+  return request<PluginChanges>("/api/inbox/plugins", { signal });
+}
+
+/** seePluginChange marks a change seen: the tool's text as changed becomes what later changes compare with. */
+export function seePluginChange(id: string): Promise<void> {
+  return requestEmpty(`/api/inbox/plugins/${encodeURIComponent(id)}/seen`, { method: "POST" });
 }
 
 /** getTripwireCounts reads how often each tripwire fired and was answered "this was fine". */

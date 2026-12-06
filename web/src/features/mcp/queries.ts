@@ -17,6 +17,7 @@ import {
   readMCPResource,
   signOutMCPServer,
   updateMCPServer,
+  updatePluginTool,
 } from "@/api/routes";
 import type {
   ContentDetail,
@@ -25,7 +26,9 @@ import type {
   MCPServer,
   MCPServerDetails,
   OAuthCallback,
+  PluginToolSettingState,
   UpdateMCPServer,
+  UpdatePluginTool,
 } from "@/api/types";
 import { useStreamSubscription } from "@/api/useStream";
 
@@ -80,6 +83,19 @@ export function useUpdateMCPServer(): UseMutationResult<
   return useMutation({
     mutationFn: ({ id, input }) => updateMCPServer(id, input),
     onSuccess: () => refresh(client),
+  });
+}
+
+/** useUpdatePluginTool changes how Sentry decides one of a server's tools. */
+export function useUpdatePluginTool(): UseMutationResult<
+  PluginToolSettingState,
+  Error,
+  { id: string; tool: string; input: UpdatePluginTool }
+> {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, tool, input }) => updatePluginTool(id, tool, input),
+    onSuccess: (_, { id }) => client.invalidateQueries({ queryKey: queryKeys.mcpServer(id) }),
   });
 }
 

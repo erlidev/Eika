@@ -9,6 +9,12 @@
 import { expect, test } from "../fixtures.ts";
 import type { EikaDriver } from "../harness/driver.ts";
 
+/** github is one of github's tools as the mock holds it. */
+const github = (eika: EikaDriver, tool: string) =>
+  eika.mock.world.mcpServers
+    .find((d) => d.server.name === "github")
+    ?.tools?.find((t) => t.name === tool);
+
 /** openServers opens Settings on the MCP tab. */
 async function openServers(eika: EikaDriver): Promise<void> {
   await eika.click("Settings");
@@ -28,6 +34,18 @@ test("a server's page: its tools, resources, and prompts", async ({ open, expect
   await eika.click("All servers");
   await eika.click("github, http");
   await expect(eika.page.getByRole("switch", { name: "create_issue" })).not.toBeChecked();
+
+  // A tool's setting is how Sentry decides it when an agent calls it.
+  await eika.page.locator("#mcp-tool-setting-search_issues").click();
+  await eika.page.getByRole("option", { name: "Refuse it" }).click();
+  await expect
+    .poll(() => github(eika, "search_issues")?.setting)
+    .toMatchObject({ setting: "block" });
+  await eika.page.locator("#mcp-tool-dest-search_issues").fill("repo");
+  await eika.click("Save");
+  await expect
+    .poll(() => github(eika, "search_issues")?.setting)
+    .toMatchObject({ setting: "block", destination_arg: "repo" });
 
   await eika.click("role=tab[name=Resources]");
   await eika.click("Read payments-api README");

@@ -401,12 +401,14 @@ user is separate.
 
 ### `inbox.count`
 
-Follows every `memory.changed` and `tripwire.changed`, with what waits now. A
-client may show it as the badge without another request.
+Follows every `memory.changed` and `tripwire.changed`, and every plugin tool
+change that opens or is marked seen (which has no event of its own: a client
+refetches `GET /api/inbox/plugins` on it), with what waits now. A client may
+show it as the badge without another request.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `pending` | integer | Memories in state `pending` plus open tripwire entries. |
+| `pending` | integer | Memories in state `pending` plus open tripwire entries plus unseen plugin tool changes. |
 
 ## Skills events
 

@@ -3176,3 +3176,15 @@ which is a deny until P11-06. Plugin arguments are checked for credentials.
 pool connects every enabled server at start. Test: a scripted home turn finds a
 tool, runs the read-only one (wrapped as untrusted) and is blocked on a send to
 a new address.
+
+## P11-04: Plugin tool settings on the page, changes in the Inbox
+
+The Plugins page edits each tool's setting and destination argument and badges
+a screen hit. Migration 0046 adds the screen verdict and description to
+`plugin_tools` and a `plugin_tool_changes` table: a tool whose hashes change
+opens one Inbox entry with the text before and after, screened in the
+background, and keeps working; "Seen" adopts the new text. Routes:
+`PATCH /api/mcp/servers/{id}/tools/{tool}`, `GET /api/inbox/plugins`,
+`POST /api/inbox/plugins/{id}/seen`. The stale stdio "needs a computer" guard
+on resources and prompts is gone from the page.
+
