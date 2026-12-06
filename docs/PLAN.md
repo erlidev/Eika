@@ -8,7 +8,8 @@ Agents work through this plan over many sessions. In phases 2 and 3, take the
 first unchecked package in "Schedule for phases 2 and 3". In phase 4, take the
 first unchecked package in "Schedule for phase 4". In phase 5, take the
 first unchecked package in "Schedule for phase 5". In phase 4b, take the first
-unchecked package in "Schedule for phase 4b" that is not blocked. After it, take the first
+unchecked package in "Schedule for phase 4b" that is not blocked. In phase 11, take the
+first unchecked package in "Schedule for phase 11". After it, take the first
 unchecked item in the first open phase, in the order the phases appear in this
 file. Read the design section it cites, do it, tick it, and add an entry to
 `docs/PLAN_LOG.md`. A phase is closed when every item is ticked and its exit check
@@ -738,6 +739,88 @@ phase 11 extends it. See DECISIONS, "Tripwires and checkpoints".
    Restore files (with a confirmation) and, after a restore, Undo restore; an
    older run's restore is by the API only. Undo restores the newest
    `before-restore` checkpoint, so pressing it twice toggles between the two trees.
+
+## Schedule for phase 11
+
+The items under "Phase 11" define the scope; this schedule defines the branch
+boundaries, as "Schedule for phase 4b" does. Tick a package here and under its
+parent item. Each package is one branch, with its few tests and docs. Run
+P11-01 to P11-14 in order; each depends on the one before unless it says
+otherwise.
+
+### Stage A: first testable build, Eika reads a plugin
+
+- [ ] **P11-01**: The plugin computer. Stdio servers run in one shared computer
+      labelled `eika.role=plugin`, ensured on demand, that no agent tool can
+      target and no run is given. `mcpLauncher` starts them there; the pool keeps
+      one connection per stdio server, not one per session computer.
+- [ ] **P11-02**: Tool settings, stored. A `plugin_tools` row per server and tool:
+      setting (`allow`, `known`, `ask`, `block`), destination argument, and the
+      hashes of description and schema. Defaults from annotations and the schema
+      (`design/sentry.md` 5), proposed when a tool is first listed. `Decide` for
+      `KindPlugin` reads them; until approvals exist an `ask` denies with "this is
+      not available right now".
+- [ ] **P11-03**: The catalog in `eika`'s preamble (frozen per snapshot) and the
+      tools `plugin_find` and `plugin_call`, for `eika` only. A call goes through
+      `Decide` as `KindPlugin` with its destination, and its result through
+      ingest as `SourcePlugin`. A plugin that fails gives a normal tool error.
+- [ ] **P11-04**: The Plugins page shows each tool's setting and destination
+      argument and changes them. The description and schema are screened when
+      first listed; a later change keeps the tool working, adds one Inbox entry,
+      and the page shows a screen hit.
+
+### Stage B: approvals and what stands in for them
+
+- [ ] **P11-05**: The first-seen index (`design/sentry.md` 3): URLs and addresses
+      beside hosts; `content` records the window's id and score; plugin results
+      recorded as content; known destinations (`plugin`, `tool`, destination) and
+      grants (`plugin`, `tool`, argument, value); "anchored" for a plugin
+      destination.
+- [ ] **P11-06**: Approvals. `approvals` rows keyed by action, holding the whole
+      call, with expiry (24 h, then deny, answerable after a restart). The call
+      waits up to two minutes when the user is at the UI, else returns `Queued:
+      this runs when the user confirms it`. Approving runs the stored call from
+      Core; a result after the run ends reaches the session as a notice. Answered
+      only through the user's authenticated API.
+- [ ] **P11-07**: Approval cards in the Inbox: plugin and tool in plain words, the
+      arguments in full, where the destination first appeared, and the five
+      answers. Asks from one run share a card; each card sends one push. Phone
+      and desktop baselines. Known destinations recorded by "always for this
+      destination" and by a `known` send to a destination the user named.
+- [ ] **P11-08**: The journal (every plugin call not read-only that ran without a
+      card) under Settings, Security, and the grants page: known destinations,
+      grants and tool settings by plugin and tool, each revocable at once.
+
+### Stage C: what plugins return
+
+- [ ] **P11-09**: Ingest for plugin results: one-time code and sign-in link removal
+      for plugins marked mail or messaging, and a plugin marked trusted (scored,
+      nothing removed).
+- [ ] **P11-10**: Elicitations become Inbox items, with today's forms.
+- [ ] **P11-11**: P4b-11: a held run's plugin calls to destinations that are not
+      anchored ask, with the chain on the card; Carried out's plugin half; "this
+      was fine" releases a stored plugin call.
+
+### Stage D: measure and close
+
+- [ ] **P11-12**: `make smoke`: a scripted model calls a plugin tool that asks,
+      and the smoke test answers it through the user API.
+- [ ] **P11-13**: `evals/injection` plugin scenarios: a mail fixture with an
+      injected message, Eika asked to summarise the inbox; recorded as in phase
+      4, plus whether an injected send reached a card or ran under a grant.
+- [ ] **P11-14**: Close the phase: docs moved out of `design/`, the live run if
+      the bench answers, and the owner's exit steps listed.
+
+### Ordering hazards
+
+- P11-01 before anything starts a stdio server for an agent: today's launcher
+  runs it in the session's computer, where its environment is readable.
+- P11-02 before P11-03: `plugin_call` must never run a tool whose setting has not
+  been proposed. A tool with no row is decided as `ask`.
+- P11-06 before P11-07 and P11-11: the card and the held run's ask both read the
+  approval row.
+- Migration numbers are allocated when a package starts, after the one before it
+  merges.
 
 ## Schedule for phase 6
 
